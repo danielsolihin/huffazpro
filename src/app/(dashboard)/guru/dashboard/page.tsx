@@ -65,7 +65,7 @@ export default function GuruDashboardPage() {
     return () => clearInterval(timer);
   }, []);
 
-  // 2. FUNGSI MEMBACA DATA DARI SUPABASE (DITAPIS IKUT KELAS GURU)
+  // 2. FUNGSI MEMBACA DATA DARI SUPABASE DENGAN SECURITY GATE (SESI AKTIF SAHAJA)
   const syncDashboardData = async () => {
     try {
       // A. Semak Info Guru
@@ -77,7 +77,14 @@ export default function GuruDashboardPage() {
       const currentTeacherName = profile?.full_name || 'Ustaz / Ustazah';
       if (profile?.full_name) setTeacherName(currentTeacherName);
 
-      // B. Cari Kelas Yang Diajar Oleh Guru Ini
+      // B. SEMAK SESI AKADEMIK AKTIF SAHAJA
+      const { data: activeSession } = await supabase
+        .from('academic_sessions')
+        .select('id')
+        .eq('status', 'active')
+        .single();
+
+      // C. Cari Kelas Yang Diajar Oleh Guru Ini
       const { data: myClasses } = await supabase
         .from('classes')
         .select('*')
@@ -85,24 +92,45 @@ export default function GuruDashboardPage() {
       
       const myClassIds = myClasses ? myClasses.map(c => c.id) : [];
 
-      // C. Tarik Senarai Pelajar Yang HANYA Berada Dalam Kelas Guru Ini
       let assignedStudents: any[] = [];
       let pelajarCount = 0;
+      let queueList: StudentQueueItem[] = [];
+      let liveList: StudentQueueItem[] = [];
+      const processedNames = new Set<string>();
 
-      if (myClassIds.length > 0) {
-        const { data: studentsData, count } = await supabase
-          .from('profiles')
-          .select('id, full_name, matrik_or_id, class_id', { count: 'exact' })
-          .ilike('role', '%elajar%')
-          .in('class_id', myClassIds);
+      // D. Tarik Senarai Pelajar Yang HANYA Berada Dalam Kelas Guru Ini & PADA SESI AKTIF
+      if (myClassIds.length > 0 && activeSession) {
+        const { data: activeEnrollments } = await supabase
+          .from('class_enrollments')
+          .select('student_id, class_id')
+          .eq('session_id', activeSession.id)
+          .in('class_id', myClassIds)
+          .eq('status', 'Aktif');
+
+        if (activeEnrollments && activeEnrollments.length > 0) {
+          const studentIds = activeEnrollments.map(e => e.student_id);
           
-        assignedStudents = studentsData || [];
-        pelajarCount = count || 0;
+          const { data: studentsData } = await supabase
+            .from('profiles')
+            .select('id, full_name, matrik_or_id, class_id')
+            .in('id', studentIds);
+            
+          if (studentsData) {
+            assignedStudents = studentsData.map(s => {
+              const enrollData = activeEnrollments.find(e => e.student_id === s.id);
+              return { ...s, class_id: enrollData?.class_id || s.class_id };
+            });
+            pelajarCount = assignedStudents.length;
+          }
+        }
       }
       
       setTotalStudents(pelajarCount);
+      
+      // Himpunan ID pelajar yang sah dan aktif sahaja
+      const activeStudentIdsSet = new Set(assignedStudents.map((s: any) => s.id));
 
-      // D. Rekod Penilaian Selesai Hari Ini
+      // E. Rekod Penilaian Selesai Hari Ini
       const today = new Date();
       today.setHours(0, 0, 0, 0);
 
@@ -112,11 +140,13 @@ export default function GuruDashboardPage() {
         .eq('teacher_id', tId)
         .order('created_at', { ascending: false });
         
-      const allEvals = evals || [];
+      // TAMPALAN FIX UTAMA: Tapis rekod penilaian supaya ia hanya mengira pelajar di dalam sesi aktif!
+      const allEvals = (evals || []).filter((e: any) => activeStudentIdsSet.has(e.student_id));
       const todayEvals = allEvals.filter((e: any) => new Date(e.created_at) >= today);
+      
       setCompletedEvaluations(todayEvals);
 
-      // Semak Notifikasi Sesi Live Menunggu
+      // Semak Notifikasi Sesi Live Menunggu (Hanya untuk pelajar aktif)
       const { data: liveNotifs } = await supabase
         .from('notifications')
         .select('*, profiles!notifications_sender_id_fkey(full_name, avatar_url)')
@@ -126,25 +156,23 @@ export default function GuruDashboardPage() {
         .order('created_at', { ascending: false });
 
       if (liveNotifs && liveNotifs.length > 0) {
-        const notif = liveNotifs[0];
-        setWaitingStudent({
-          id: notif.sender_id,
-          nama: notif.profiles?.full_name || 'Pelajar',
-          avatar: notif.profiles?.avatar_url || '',
-          masaMasuk: new Date(notif.created_at).toLocaleTimeString('ms-MY', { hour: '2-digit', minute: '2-digit' })
-        });
+        // Tapis pastikan yang memanggil bilik live adalah pelajar aktif
+        const validNotif = liveNotifs.find(n => activeStudentIdsSet.has(n.sender_id));
+        if (validNotif) {
+          setWaitingStudent({
+            id: validNotif.sender_id,
+            nama: validNotif.profiles?.full_name || 'Pelajar',
+            avatar: validNotif.profiles?.avatar_url || '',
+            masaMasuk: new Date(validNotif.created_at).toLocaleTimeString('ms-MY', { hour: '2-digit', minute: '2-digit' })
+          });
+        } else {
+          setWaitingStudent(null);
+        }
       } else {
         setWaitingStudent(null);
       }
 
-      // --- BINA GILIRAN DINAMIK & RINGKASAN KELAS ---
-      const queueList: StudentQueueItem[] = [];
-      const processedNames = new Set<string>();
-      
-      // Untuk modal Live Students
-      const liveList: StudentQueueItem[] = [];
-
-      // Masukkan senarai yang TELAH SELESAI
+      // F. BINA GILIRAN DINAMIK
       todayEvals.forEach((ev: any) => {
         const studentName = ev.profiles?.full_name || 'Pelajar';
         if (!processedNames.has(studentName)) {
@@ -163,10 +191,8 @@ export default function GuruDashboardPage() {
         }
       });
 
-      // Masukkan baki pelajar (di bawah pantauan guru ini sahaja) yang BELUM SELESAI
       assignedStudents.forEach(p => {
         if (!processedNames.has(p.full_name)) {
-          // Andaikata notifikasi live ada untuk pelajar ini, set type = live
           const isLive = liveNotifs?.some(n => n.sender_id === p.id);
           const item: StudentQueueItem = {
             id: p.id,
@@ -186,27 +212,30 @@ export default function GuruDashboardPage() {
       setDynamicQueue(queueList);
       setLiveStudents(liveList);
 
-      // Bina ringkasan mengikut kelas
-      const classSummaries: ClassSummary[] = (myClasses || []).map(cls => {
-        const classStudents = assignedStudents.filter(s => s.class_id === cls.id);
-        const studentNamesInClass = new Set(classStudents.map(s => s.full_name));
-        
-        // Cari queue item untuk pelajar dalam kelas ini
-        const studentsInQueue = queueList.filter(q => studentNamesInClass.has(q.name));
-        const waitingCount = studentsInQueue.filter(q => !q.isCompleted).length;
+      // G. Bina ringkasan mengikut kelas (Hanya kelas yang ADA PELAJAR AKTIF DIPAPARKAN)
+      const activeClassIds = new Set(assignedStudents.map(s => s.class_id));
+      
+      const classSummaries: ClassSummary[] = (myClasses || [])
+        .filter(cls => activeClassIds.has(cls.id))
+        .map(cls => {
+          const classStudents = assignedStudents.filter(s => s.class_id === cls.id);
+          const studentNamesInClass = new Set(classStudents.map(s => s.full_name));
+          
+          const studentsInQueue = queueList.filter(q => studentNamesInClass.has(q.name));
+          const waitingCount = studentsInQueue.filter(q => !q.isCompleted).length;
 
-        return {
-          id: cls.id,
-          level: cls.level || 'Peringkat',
-          name: cls.name,
-          students: studentsInQueue,
-          waitingCount: waitingCount
-        };
-      });
+          return {
+            id: cls.id,
+            level: cls.level || 'Peringkat',
+            name: cls.name,
+            students: studentsInQueue,
+            waitingCount: waitingCount
+          };
+        });
 
       setClassesSummary(classSummaries);
 
-      // --- KIRA STATISTIK GRED & RALAT KESELURUHAN ---
+      // H. KIRA STATISTIK GRED & RALAT KESELURUHAN (BERDASARKAN activeEvals SAHAJA)
       let mumtaz = 0, jj = 0, jayyid = 0, maqbul = 0, rasib = 0;
       let tajwid = 0, kelancaran = 0, baris = 0, makhraj = 0;
       const totalEvals = allEvals.length;
@@ -470,7 +499,7 @@ export default function GuruDashboardPage() {
                 {classesSummary.length === 0 ? (
                   <div style={{ textAlign: 'center', color: '#64748b', padding: '2rem 0' }}>
                     <BookOpen size={40} color="#cbd5e1" style={{ margin: '0 auto 1rem auto' }} />
-                    <p style={{ margin: 0 }}>Tiada kelas di bawah seliaan anda.</p>
+                    <p style={{ margin: 0 }}>Tiada kelas yang mempunyai pendaftaran pelajar bagi sesi aktif.</p>
                   </div>
                 ) : (
                   classesSummary.map(cls => (

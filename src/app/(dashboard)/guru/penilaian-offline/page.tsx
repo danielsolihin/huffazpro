@@ -3,7 +3,6 @@
 import React, { useState, useEffect, Suspense } from 'react';
 import DashboardGuruLayout from '@/components/dashboard/DashboardGuruLayout';
 import { supabase } from '@/lib/supabase';
-import { getTeacherAssignedData, StudentProfile } from '@/lib/teacherService';
 import { 
   ClipboardCheck, MapPin, AlertCircle, BookOpen, 
   Trash2, X, Send, Loader2, MousePointer2, Clock, Info, CheckCircle2,
@@ -50,6 +49,13 @@ function PenilaianOfflineContent() {
   const [selectedStudent, setSelectedStudent] = useState('');
   const [rekodTerakhir, setRekodTerakhir] = useState<any>(null);
 
+  // STATE TETAPAN & SESI AKTIF
+  const [minMumtaz, setMinMumtaz] = useState<number>(90);
+  const [minJjiddan, setMinJjiddan] = useState<number>(80);
+  const [minJayyid, setMinJayyid] = useState<number>(70);
+  const [minMaqbul, setMinMaqbul] = useState<number>(50);
+  const [activeSession, setActiveSession] = useState<{id: string, name: string} | null>(null);
+
   // STATE PAS KEHADIRAN BERSEMUKA
   const [todayAttendance, setTodayAttendance] = useState<{ 
     id?: string; 
@@ -71,9 +77,10 @@ function PenilaianOfflineContent() {
   const [ayahs, setAyahs] = useState<AyahData[]>([]);
   const [isLoadingQuran, setIsLoadingQuran] = useState(true);
 
-  // STATE PENILAIAN
+  // STATE PENILAIAN & MARKAH
   const [recordedErrors, setRecordedErrors] = useState<RecordedError[]>([]);
-  const [selectedGrade, setSelectedGrade] = useState('Jayyid');
+  const [score, setScore] = useState<number>(100);
+  const [selectedGrade, setSelectedGrade] = useState('Mumtaz');
   const [notes, setNotes] = useState('');
   
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -83,30 +90,52 @@ function PenilaianOfflineContent() {
   const [activeAyahForError, setActiveAyahForError] = useState<number | null>(null);
   const [highlightedText, setHighlightedText] = useState<string>('');
 
-  // 1. FETCH DATA AWAL (PENAPISAN KETAT PELAJAR GURU SAHAJA)
+  // 1. FETCH DATA AWAL DENGAN SECURITY GATE (KALIS RALAT)
   useEffect(() => {
     const fetchInitialData = async () => {
       try {
+        // Tarik Tetapan Sistem
+        const { data: setData } = await supabase.from('settings').select('*').limit(1).maybeSingle();
+        if (setData) {
+          if (setData.min_mumtaz !== undefined) setMinMumtaz(setData.min_mumtaz);
+          if (setData.min_jjiddan !== undefined) setMinJjiddan(setData.min_jjiddan);
+          if (setData.min_jayyid !== undefined) setMinJayyid(setData.min_jayyid);
+          if (setData.min_maqbul !== undefined) setMinMaqbul(setData.min_maqbul);
+        }
+
+        // Semak Sesi Aktif
+        const { data: sessData } = await supabase
+          .from('academic_sessions')
+          .select('id, name')
+          .eq('status', 'active')
+          .maybeSingle();
+
+        setActiveSession(sessData || null);
+
+        // Profil Guru
         const { data: authData } = await supabase.auth.getUser();
         if (!authData?.user) return;
         const currentTeacherId = authData.user.id;
         setTeacherId(currentTeacherId);
 
-        // Tarik profil guru semasa
         const { data: profile } = await supabase
           .from('profiles')
           .select('*')
           .eq('id', currentTeacherId)
-          .single();
+          .maybeSingle();
 
         const currentGuruName = profile?.full_name || 'Guru';
         setTeacherName(currentGuruName);
 
+        // Jika tiada sesi aktif, kosongkan senarai pelajar
+        if (!sessData) {
+          setSenaraiPelajar([]);
+          setSelectedStudent('');
+          return;
+        }
+
         const clean = (n: string) => 
-          (n || '')
-            .replace(/^(ustaz|ustazah|cikgu|guru|en|encik|tuan|puan)\s+/i, '')
-            .trim()
-            .toLowerCase();
+          (n || '').replace(/^(ustaz|ustazah|cikgu|guru|en|encik|tuan|puan)\s+/i, '').trim().toLowerCase();
 
         const myNameClean = clean(currentGuruName);
         const myFirstName = myNameClean.split(' ')[0];
@@ -115,34 +144,23 @@ function PenilaianOfflineContent() {
           if (!nameToCheck || typeof nameToCheck !== 'string') return false;
           const targetClean = clean(nameToCheck);
           if (!targetClean || targetClean.length < 3) return false;
-
           if (targetClean === myNameClean) return true;
           if (myFirstName.length >= 3 && targetClean.split(' ')[0] === myFirstName) return true;
           if (myNameClean.includes(targetClean) || targetClean.includes(myNameClean)) return true;
-
           return false;
         };
 
-        // Kumpulkan ID dan nama kelas di bawah seliaan guru ini daripada jadual 'classes'
         const assignedClassIds = new Set<string>();
-        const assignedClassNames = new Set<string>();
 
+        // Tarik Kelas Guru
         try {
           const { data: classesData } = await supabase.from('classes').select('*');
           if (classesData) {
             classesData.forEach((c: any) => {
-              const matchId = 
-                (c.teacher_id && c.teacher_id === currentTeacherId) ||
-                (c.guru_id && c.guru_id === currentTeacherId);
-
-              const matchName = 
-                isTeacherMatch(c.teacher_name) ||
-                isTeacherMatch(c.teacher) ||
-                isTeacherMatch(c.guru);
-
+              const matchId = (c.teacher_id && c.teacher_id === currentTeacherId) || (c.guru_id && c.guru_id === currentTeacherId);
+              const matchName = isTeacherMatch(c.teacher_name) || isTeacherMatch(c.teacher) || isTeacherMatch(c.guru);
               if (matchId || matchName) {
                 if (c.id) assignedClassIds.add(String(c.id).trim());
-                if (c.name) assignedClassNames.add(String(c.name).toLowerCase().trim());
               }
             });
           }
@@ -150,40 +168,41 @@ function PenilaianOfflineContent() {
           console.error('Ralat menarik kelas guru:', e);
         }
 
-        // Tarik semua profil pelajar
+        if (profile?.class_id) assignedClassIds.add(String(profile.class_id).trim());
+
+        const activeClassIdsArr = Array.from(assignedClassIds);
+        let validStudentIds = new Set<string>();
+
+        if (activeClassIdsArr.length > 0 && sessData) {
+          const { data: enrollments } = await supabase
+            .from('class_enrollments')
+            .select('student_id')
+            .eq('session_id', sessData.id)
+            .in('class_id', activeClassIdsArr)
+            .eq('status', 'Aktif');
+            
+          if (enrollments) {
+            enrollments.forEach(e => validStudentIds.add(e.student_id));
+          }
+        }
+
+        // Ambil senarai profiles dengan select('*') selamat
         const { data: pelajarList, error: pError } = await supabase
           .from('profiles')
           .select('*')
           .ilike('role', '%elajar%')
           .order('full_name', { ascending: true });
 
-        if (pError) console.error('Ralat memuatkan pelajar:', pError);
+        if (pError) {
+          console.error('Ralat memuatkan pelajar:', pError.message || pError);
+        }
 
-        // PENAPISAN KETAT: HANYA pelajar yang berada di dalam kelas seliaan guru ini
         const filteredPelajar = (pelajarList || []).filter((pelajar: any) => {
-          if (pelajar.teacher_id && pelajar.teacher_id === currentTeacherId) return true;
-          if (pelajar.guru_id && pelajar.guru_id === currentTeacherId) return true;
-
-          if (pelajar.class_id) {
-            const pClassId = String(pelajar.class_id).trim();
-            if (pClassId && pClassId !== '-' && pClassId !== 'undefined' && pClassId !== 'null') {
-              if (assignedClassIds.has(pClassId)) return true;
-              if (assignedClassNames.has(pClassId.toLowerCase())) return true;
-            }
-          }
-
-          if (pelajar.class_name) {
-            const pClassName = String(pelajar.class_name).toLowerCase().trim();
-            if (pClassName && assignedClassNames.has(pClassName)) return true;
-          }
-
-          return false;
+          return validStudentIds.has(pelajar.id);
         });
 
         if (filteredPelajar.length > 0) {
           setSenaraiPelajar(filteredPelajar);
-          
-          // --- KEMASKINI PARAMETER TANGKAPAN URL DI SINI ---
           const targetStudentId = searchParams.get('studentId');
           if (targetStudentId && filteredPelajar.some(p => p.id === targetStudentId)) {
             setSelectedStudent(targetStudentId);
@@ -194,7 +213,6 @@ function PenilaianOfflineContent() {
           setSenaraiPelajar([]);
           setSelectedStudent('');
         }
-
       } catch (err) {
         console.error('Ralat menarik data Supabase:', err);
       }
@@ -202,7 +220,28 @@ function PenilaianOfflineContent() {
     fetchInitialData();
   }, [searchParams]);
 
-  // 2. KESAN REKOD TERAKHIR DAN STATUS KEHADIRAN APABILA PELAJAR DIPILIH
+  // LOGIK 1: AUTO-TOLAK MARKAH
+  useEffect(() => {
+    const calculatedScore = Math.max(0, 100 - (recordedErrors.length * 2));
+    setScore(calculatedScore);
+  }, [recordedErrors.length]);
+
+  // LOGIK 2: AUTO-TUKAR GRED
+  useEffect(() => {
+    if (score >= minMumtaz) {
+      setSelectedGrade('Mumtaz');
+    } else if (score >= minJjiddan) {
+      setSelectedGrade('Jayyid Jiddan');
+    } else if (score >= minJayyid) {
+      setSelectedGrade('Jayyid');
+    } else if (score >= minMaqbul) {
+      setSelectedGrade('Maqbul');
+    } else {
+      setSelectedGrade('Rasib');
+    }
+  }, [score, minMumtaz, minJjiddan, minJayyid, minMaqbul]);
+
+  // KESAN REKOD TERAKHIR DAN STATUS KEHADIRAN
   useEffect(() => {
     if (!selectedStudent) {
       setRekodTerakhir(null);
@@ -230,7 +269,7 @@ function PenilaianOfflineContent() {
     fetchTodayAttendance(selectedStudent);
   }, [selectedStudent]);
 
-  // SEMAK KEHADIRAN PELAJAR UNTUK HARI INI
+  // SEMAK KEHADIRAN HARI INI
   const fetchTodayAttendance = async (studentId: string) => {
     if (!studentId) {
       setTodayAttendance(null);
@@ -290,7 +329,7 @@ function PenilaianOfflineContent() {
     }
   };
 
-  // TANDA / KEMASKINI KEHADIRAN BERSEMUKA
+  // TANDA / KEMASKINI KEHADIRAN
   const handleMarkAttendance = async (statusToSet: 'Hadir Fizikal' | 'Tidak Hadir') => {
     if (!selectedStudent) {
       alert('Sila pilih pelajar terlebih dahulu.');
@@ -313,7 +352,6 @@ function PenilaianOfflineContent() {
       let recordId = todayAttendance?.id;
 
       if (recordId) {
-        // Kemaskini rekod sedia ada
         const { error: updErr } = await supabase
           .from('attendance')
           .update({
@@ -322,10 +360,8 @@ function PenilaianOfflineContent() {
             remarks: catatanPenuh
           })
           .eq('id', recordId);
-
         if (updErr) throw updErr;
       } else {
-        // Cipta rekod baharu
         const { data: insData, error: insErr } = await supabase
           .from('attendance')
           .insert([{
@@ -337,7 +373,6 @@ function PenilaianOfflineContent() {
           }])
           .select('id')
           .single();
-
         if (insErr) throw insErr;
         recordId = insData?.id;
       }
@@ -362,20 +397,15 @@ function PenilaianOfflineContent() {
     }
   };
 
-  // BATAL / RESET REKOD KEHADIRAN
+  // BATAL REKOD KEHADIRAN
   const handleResetAttendance = async () => {
     if (!todayAttendance?.id) return;
     if (!confirm('Adakah anda pasti mahu membatalkan rekod kehadiran pelajar ini bagi hari ini?')) return;
 
     setIsMarkingAttendance(true);
     try {
-      const { error } = await supabase
-        .from('attendance')
-        .delete()
-        .eq('id', todayAttendance.id);
-
+      const { error } = await supabase.from('attendance').delete().eq('id', todayAttendance.id);
       if (error) throw error;
-
       setTodayAttendance(null);
       setSuccessMsg('Rekod kehadiran pelajar bagi hari ini telah berjaya dipadam.');
       setTimeout(() => setSuccessMsg(''), 3000);
@@ -386,7 +416,7 @@ function PenilaianOfflineContent() {
     }
   };
 
-  // 3. AUTO-SYNC MUSHAF DENGAN REKOD TERAKHIR
+  // AUTO-SYNC MUSHAF DENGAN REKOD TERAKHIR
   useEffect(() => {
     if (rekodTerakhir && surahsList.length > 0) {
       const found = surahsList.find(s => s.englishName === rekodTerakhir.surah || s.name === rekodTerakhir.surah);
@@ -395,7 +425,7 @@ function PenilaianOfflineContent() {
     }
   }, [rekodTerakhir, surahsList]);
 
-  // 4. FETCH SENARAI SURAH
+  // FETCH SENARAI SURAH
   useEffect(() => {
     fetch('https://api.alquran.cloud/v1/surah')
       .then(res => res.json())
@@ -403,7 +433,7 @@ function PenilaianOfflineContent() {
       .catch(err => console.error('Ralat API Surah:', err));
   }, []);
 
-  // 5. FETCH AYAT BERDASARKAN SURAH
+  // FETCH AYAT BERDASARKAN SURAH
   useEffect(() => {
     setIsLoadingQuran(true);
     fetch(`https://api.alquran.cloud/v1/surah/${selectedSurahId}/quran-uthmani`)
@@ -484,19 +514,23 @@ function PenilaianOfflineContent() {
     setIsSubmitting(true);
     try {
       const surahName = surahsList.find(s => s.number === Number(selectedSurahId))?.englishName || 'Surah Al-Quran';
-      
-      const combinedNotes = recordedErrors.length > 0 
-        ? `Terdapat ${recordedErrors.length} kesalahan dikesan. ${notes ? 'Catatan: ' + notes : ''}`
-        : `Tahniah! Tiada kesalahan dikesan. ${notes ? 'Catatan: ' + notes : ''}`;
+      const isPass = score >= minMaqbul;
+      const passText = isPass ? 'LULUS (Mencapai Standard)' : 'GAGAL (Perlu Ulang Segera)';
 
-      // 1. Simpan ke jadual evaluations (DITAMBAH SIMPANAN HALAMAN)
+      const combinedNotes = recordedErrors.length > 0 
+        ? `Markah: ${score}%. Status: ${passText}. Terdapat ${recordedErrors.length} kesalahan dikesan. ${notes ? 'Catatan: ' + notes : ''}`
+        : `Markah: ${score}%. Status: ${passText}. Tahniah! Tiada kesalahan dikesan. ${notes ? 'Catatan: ' + notes : ''}`;
+
       const { error: evalError } = await supabase
         .from('evaluations')
         .insert([{
           student_id: selectedStudent,
           teacher_id: teacherId,
+          session_id: activeSession?.id || null, 
+          markah: score, 
+          is_pass: isPass, 
           surah: surahName,
-          halaman: String(selectedPage), // Simpan nombor halaman ke DB
+          halaman: String(selectedPage), 
           gred: selectedGrade,
           catatan: combinedNotes,
           type: 'Bersemuka',
@@ -505,18 +539,16 @@ function PenilaianOfflineContent() {
 
       if (evalError) throw evalError;
 
-      // 2. Hantar Notifikasi kepada pelajar
       await supabase
         .from('notifications')
         .insert([{
           user_id: selectedStudent,
           sender_id: teacherId,
           type: 'teguran',
-          title: `Gred Semakan: ${selectedGrade}`,
+          title: `Gred Semakan: ${selectedGrade} (${score}%)`,
           message: combinedNotes
         }]);
 
-      // 3. Rakam Kehadiran Pelajar secara automatik jika belum ditanda
       if (autoMarkAttendance && (!todayAttendance || !todayAttendance.status?.includes('Hadir'))) {
         try {
           const now = new Date();
@@ -551,6 +583,7 @@ function PenilaianOfflineContent() {
       setSuccessMsg('Penilaian bersemuka dan rekod kehadiran berjaya dihantar ke sistem.');
       setRecordedErrors([]);
       setNotes('');
+      setScore(100);
       
       setTimeout(() => {
         setSuccessMsg('');
@@ -573,6 +606,7 @@ function PenilaianOfflineContent() {
   const currentStudentData = senaraiPelajar.find(p => p.id === selectedStudent);
   const isPresentToday = todayAttendance?.status?.includes('Hadir');
   const isAbsentToday = todayAttendance?.status === 'Tidak Hadir';
+  const isPass = score >= minMaqbul;
 
   return (
     <DashboardGuruLayout>
@@ -592,7 +626,14 @@ function PenilaianOfflineContent() {
             </div>
             <div className={styles.titleWrap}>
               <h1 className={styles.mainTitle}>Sesi Penilaian Tasmik Bersemuka</h1>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '0.4rem', flexWrap: 'wrap' }}>
+              
+              {activeSession && (
+                <span style={{ display: 'inline-block', fontSize: '0.75rem', background: '#e0e7ff', color: '#3730a3', padding: '0.2rem 0.5rem', borderRadius: '6px', fontWeight: 700, marginBottom: '0.5rem' }}>
+                  {activeSession.name}
+                </span>
+              )}
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: '0.2rem', flexWrap: 'wrap' }}>
                 <MapPin size={16} color="#64748b" /> 
                 <span style={{ fontSize: '0.85rem', color: '#64748b', fontWeight: 600 }}>Pelajar Kelas Anda:</span>
                 <select 
@@ -606,7 +647,7 @@ function PenilaianOfflineContent() {
                       <option key={p.id} value={p.id}>{p.full_name} {p.matrik_or_id ? `(${p.matrik_or_id})` : ''}</option>
                     ))
                   ) : (
-                    <option value="">Tiada Pelajar Di-Assign</option>
+                    <option value="">Tiada Pelajar Di-Assign Untuk Sesi Aktif</option>
                   )}
                 </select>
               </div>
@@ -614,9 +655,7 @@ function PenilaianOfflineContent() {
           </div>
         </div>
 
-        {/* ==============================================================
-            PAS PENGESAHAN KEDATANGAN BERSEMUKA (SMART VERIFICATION BADGE)
-        ============================================================== */}
+        {/* PAS PENGESAHAN KEDATANGAN BERSEMUKA */}
         <div style={{
           background: isPresentToday ? '#f0fdf4' : isAbsentToday ? '#fef2f2' : '#ffffff',
           borderRadius: '14px',
@@ -630,7 +669,6 @@ function PenilaianOfflineContent() {
           transition: 'all 0.3s ease'
         }}>
           
-          {/* BAR TAJUK KAD */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', borderBottom: `1px solid ${isPresentToday ? '#bbf7d0' : isAbsentToday ? '#fee2e2' : '#f1f5f9'}`, paddingBottom: '0.75rem' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
               {isPresentToday ? (
@@ -650,9 +688,7 @@ function PenilaianOfflineContent() {
             </span>
           </div>
 
-          {/* KANDUNGAN STATUS */}
           {isPresentToday ? (
-            /* SITUASI: TELAH HADIR */
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
               <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center' }}>
                 <span style={{ background: '#16a34a', color: '#ffffff', fontSize: '0.8rem', fontWeight: 800, padding: '0.35rem 0.85rem', borderRadius: '20px', display: 'inline-flex', alignItems: 'center', gap: '5px', boxShadow: '0 2px 4px rgba(22, 163, 74, 0.25)' }}>
@@ -697,7 +733,6 @@ function PenilaianOfflineContent() {
               </div>
             </div>
           ) : isAbsentToday ? (
-            /* SITUASI: DITANDA TIDAK HADIR */
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
               <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap' }}>
                 <span style={{ background: '#dc2626', color: '#ffffff', fontSize: '0.8rem', fontWeight: 800, padding: '0.35rem 0.85rem', borderRadius: '20px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
@@ -746,7 +781,6 @@ function PenilaianOfflineContent() {
               </div>
             </div>
           ) : (
-            /* SITUASI: BELUM DIREKODKAN HARI INI */
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem', flexWrap: 'wrap' }}>
                 <span style={{ background: '#f1f5f9', color: '#64748b', fontSize: '0.78rem', fontWeight: 800, padding: '0.35rem 0.75rem', borderRadius: '20px', border: '1px solid #e2e8f0' }}>
@@ -814,7 +848,6 @@ function PenilaianOfflineContent() {
               </div>
             </div>
           )}
-
         </div>
 
         {/* KAD REKOD TASMIK TERAKHIR */}
@@ -833,13 +866,14 @@ function PenilaianOfflineContent() {
                 <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.9rem', fontWeight: 700, color: '#1e3a8a' }}>{rekodTerakhir.surah}</p>
               </div>
               <div>
-                {/* PENAMBAHAN LABEL HALAMAN */}
                 <span style={{ fontSize: '0.72rem', color: '#60a5fa', fontWeight: 700, textTransform: 'uppercase' }}>Halaman</span>
                 <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.9rem', fontWeight: 700, color: '#1e3a8a' }}>{rekodTerakhir.halaman && rekodTerakhir.halaman !== 'Penuh' ? rekodTerakhir.halaman : 'Penuh'}</p>
               </div>
               <div>
-                <span style={{ fontSize: '0.72rem', color: '#60a5fa', fontWeight: 700, textTransform: 'uppercase' }}>Gred Keputusan</span>
-                <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.9rem', fontWeight: 800, color: '#059669' }}>{rekodTerakhir.gred}</p>
+                <span style={{ fontSize: '0.72rem', color: '#60a5fa', fontWeight: 700, textTransform: 'uppercase' }}>Gred / Keputusan</span>
+                <p style={{ margin: '0.25rem 0 0 0', fontSize: '0.9rem', fontWeight: 800, color: rekodTerakhir.is_pass === false ? '#dc2626' : '#059669' }}>
+                  {rekodTerakhir.gred} {rekodTerakhir.markah ? `(${rekodTerakhir.markah}%)` : ''}
+                </p>
               </div>
             </div>
           </div>
@@ -959,14 +993,59 @@ function PenilaianOfflineContent() {
               </div>
             </div>
 
-            <div style={{ borderTop: '1px dashed #e2e8f0', paddingTop: '1.5rem' }}>
-              <h3 className={styles.sectionTitle}><ClipboardCheck size={18} color="#0062ff" /> Gred Penilaian Akhir</h3>
-              <div className={styles.gradeGrid}>
-                <button type="button" className={`${styles.gradeBtn} ${styles.mumtaz} ${selectedGrade === 'Mumtaz' ? styles.active : ''}`} onClick={() => setSelectedGrade('Mumtaz')}>Mumtaz</button>
-                <button type="button" className={`${styles.gradeBtn} ${selectedGrade === 'Jayyid Jiddan' ? styles.active : ''}`} onClick={() => setSelectedGrade('Jayyid Jiddan')}>J. Jiddan</button>
-                <button type="button" className={`${styles.gradeBtn} ${selectedGrade === 'Jayyid' ? styles.active : ''}`} onClick={() => setSelectedGrade('Jayyid')}>Jayyid</button>
-                <button type="button" className={`${styles.gradeBtn} ${selectedGrade === 'Maqbul' ? styles.active : ''}`} onClick={() => setSelectedGrade('Maqbul')}>Maqbul</button>
-                <button type="button" className={`${styles.gradeBtn} ${selectedGrade === 'Rasib' ? styles.active : ''}`} onClick={() => setSelectedGrade('Rasib')}>Rasib</button>
+            {/* SEKSYEN PENGIRAAN MARKAH DINAMIK & KEPUTUSAN */}
+            <div style={{ borderTop: '1px dashed #e2e8f0', paddingTop: '1.5rem', marginBottom: '1.5rem' }}>
+              <h3 className={styles.sectionTitle}><ClipboardCheck size={18} color="#0062ff" /> Markah & Keputusan (Lulus Min: {minMaqbul}%)</h3>
+              
+              <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', background: isPass ? '#f0fdf4' : '#fef2f2', padding: '1rem', borderRadius: '12px', border: `1px solid ${isPass ? '#86efac' : '#fecaca'}`, transition: 'all 0.3s' }}>
+                <div style={{ flex: 1, minWidth: '90px' }}>
+                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#475569', marginBottom: '0.35rem' }}>Markah %</label>
+                  <input 
+                    type="number" 
+                    min="0" max="100" 
+                    value={score} 
+                    onChange={(e) => setScore(Number(e.target.value))} 
+                    style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '1.15rem', fontWeight: 800, color: '#0f172a', outline: 'none', background: '#ffffff', textAlign: 'center' }}
+                  />
+                </div>
+                <div style={{ flex: 2 }}>
+                   <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#475569', marginBottom: '0.35rem' }}>Status Hafazan</label>
+                   <div style={{ fontSize: '1.1rem', fontWeight: 800, color: isPass ? '#16a34a' : '#dc2626', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                     {isPass ? <CheckCircle2 size={22}/> : <XCircle size={22}/>}
+                     {isPass ? 'LULUS (Mencapai Standard)' : 'GAGAL (Perlu Ulang Segera)'}
+                   </div>
+                </div>
+              </div>
+            </div>
+
+            <div style={{ marginBottom: '1.5rem' }}>
+              <h3 className={styles.sectionTitle} style={{ fontSize: '0.9rem', color: '#64748b' }}>Sistem Autopilih Gred:</h3>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                <button 
+                  type="button" 
+                  onClick={() => setSelectedGrade('Mumtaz')} 
+                  style={{ 
+                    gridColumn: '1 / -1',
+                    padding: '0.75rem', fontSize: '0.85rem', fontWeight: 700, borderRadius: '8px', 
+                    border: selectedGrade === 'Mumtaz' ? 'none' : '1px solid #cbd5e1', 
+                    background: selectedGrade === 'Mumtaz' ? '#10b981' : '#ffffff', 
+                    color: selectedGrade === 'Mumtaz' ? '#ffffff' : '#475569', 
+                    cursor: 'pointer', transition: 'all 0.15s' 
+                  }}>Mumtaz</button>
+
+                {['Jayyid Jiddan', 'Jayyid', 'Maqbul', 'Rasib'].map(g => (
+                  <button 
+                    key={g}
+                    type="button" 
+                    onClick={() => setSelectedGrade(g)} 
+                    style={{ 
+                      padding: '0.75rem', fontSize: '0.85rem', fontWeight: 700, borderRadius: '8px', 
+                      border: selectedGrade === g ? 'none' : '1px solid #cbd5e1', 
+                      background: selectedGrade === g ? (g === 'Rasib' ? '#ef4444' : '#10b981') : '#ffffff', 
+                      color: selectedGrade === g ? '#ffffff' : '#475569', 
+                      cursor: 'pointer', transition: 'all 0.15s' 
+                    }}>{g}</button>
+                ))}
               </div>
             </div>
 
@@ -978,7 +1057,6 @@ function PenilaianOfflineContent() {
                 onChange={(e) => setNotes(e.target.value)}
               />
 
-              {/* PENGESAHAN AUTO-KEHADIRAN DALAM BORANG */}
               <div style={{
                 display: 'flex', alignItems: 'center', gap: '0.5rem',
                 background: isPresentToday ? '#f0fdf4' : '#f8fafc', 
@@ -1027,7 +1105,7 @@ function PenilaianOfflineContent() {
                 </p>
               </div>
 
-              <p style={{ fontSize: '0.85rem', color: '#64748b', margin: '0 0 0.5rem 0' }}>Pilih jenis teguran untuk kalimah ini:</p>
+              <p style={{ fontSize: '0.85rem', color: '#64748b', margin: '0 0 0.5rem 0' }}>Pilih jenis teguran untuk kalimah ini (Ditolak 2 Markah):</p>
               
               <div className={styles.errorTypeGrid}>
                 <button className={`${styles.typeBtn} ${styles.btnTajwid}`} onClick={() => handleAddError('Tajwid / Dengung')}>🔤 Tajwid</button>

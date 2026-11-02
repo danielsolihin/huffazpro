@@ -9,7 +9,8 @@ import {
   CalendarDays, FileText, Settings, LogOut, 
   Menu, Bell, ShieldCheck, MessageCircle, 
   X, Send, Clock, AlertTriangle, Printer, Loader2, MapPin, Users,
-  CalendarCheck, DollarSign, CalendarPlus, MoreHorizontal, CheckCircle2
+  CalendarCheck, DollarSign, CalendarPlus, MoreHorizontal, CheckCircle2,
+  ChevronDown, BookOpen
 } from 'lucide-react';
 
 interface DashboardGuruLayoutProps {
@@ -83,10 +84,22 @@ export default function DashboardGuruLayout({ children, userName = 'Ustaz Ahmad'
   const [replyText, setReplyText] = useState('');
   const [isSendingReply, setIsSendingReply] = useState(false);
 
+  // KAWALAN SUBMENU JADUAL WAKTU
+  const [isTimetableSubmenuOpen, setIsTimetableSubmenuOpen] = useState(true);
+
+  // JADUAL WAKTU PERIBADI GURU
   const [showTimetableModal, setShowTimetableModal] = useState(false);
   const [timetableData, setTimetableData] = useState<TimetableSlot[]>([]);
   const [timeSlotsList, setTimeSlotsList] = useState<MasterItem[]>([]);
   const [isTimetableLoading, setIsTimetableLoading] = useState(false);
+  const [activeSessionInfo, setActiveSessionInfo] = useState<string>('');
+
+  // JADUAL PENUH KELAS SELIAAN GURU
+  const [showClassTimetableModal, setShowClassTimetableModal] = useState(false);
+  const [classTimetableData, setClassTimetableData] = useState<TimetableSlot[]>([]);
+  const [myClassInfo, setMyClassInfo] = useState<{ id: string; name: string } | null>(null);
+  const [isClassTimetableLoading, setIsClassTimetableLoading] = useState(false);
+
   const DAYS = ['Isnin', 'Selasa', 'Rabu', 'Khamis', 'Jumaat', 'Sabtu', 'Ahad'];
 
   // PENARIKAN DATA PANTAS MENGGUNAKAN PROMISE.ALL
@@ -98,7 +111,6 @@ export default function DashboardGuruLayout({ children, userName = 'Ustaz Ahmad'
       setTeacherId(tId);
 
       const now = new Date();
-      const todayLocale = now.toLocaleDateString('ms-MY');
       const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 
       const [attRes, profileRes, notifsRes] = await Promise.all([
@@ -114,7 +126,6 @@ export default function DashboardGuruLayout({ children, userName = 'Ustaz Ahmad'
           else if (attRes.data.created_at) setLoginTime(formatTimeAMPM(attRes.data.created_at));
         }
       } else if (!loginTime) {
-        // Jika belum masuk, tunjukkan masa mula dashboard dibuka 
         setLoginTime(now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true }));
       }
 
@@ -190,10 +201,25 @@ export default function DashboardGuruLayout({ children, userName = 'Ustaz Ahmad'
     }
   };
 
-  // PENARIKAN JADUAL WAKTU SERENTAK DENGAN PROMISE.ALL
+  // 1. PENARIKAN JADUAL WAKTU PERIBADI GURU
   const fetchTimetableData = async () => {
     setIsTimetableLoading(true);
     try {
+      const { data: activeSession } = await supabase
+        .from('academic_sessions')
+        .select('id, name')
+        .eq('status', 'active')
+        .maybeSingle();
+
+      if (!activeSession) {
+        setActiveSessionInfo('Tiada Sesi Aktif');
+        setTimetableData([]);
+        setIsTimetableLoading(false);
+        return;
+      }
+
+      setActiveSessionInfo(activeSession.name);
+
       const [timeRes, classesRes, ttRes] = await Promise.all([
         supabase.from('time_slots').select('id, name').order('created_at', { ascending: true }),
         supabase.from('classes').select('id, name'),
@@ -226,9 +252,11 @@ export default function DashboardGuruLayout({ children, userName = 'Ustaz Ahmad'
       };
 
       if (ttRes.data) {
-        const mySlots = ttRes.data.filter((t: any) => 
-          t.teacher_id === teacherId || isTeacherMatch(t.teacher_name)
-        );
+        const mySlots = ttRes.data.filter((t: any) => {
+          const matchTeacher = t.teacher_id === teacherId || isTeacherMatch(t.teacher_name);
+          const matchSession = t.session_id === activeSession.id;
+          return matchTeacher && matchSession;
+        });
 
         const formattedTimetable: TimetableSlot[] = mySlots.map((t: any) => ({
           id: t.id,
@@ -243,11 +271,103 @@ export default function DashboardGuruLayout({ children, userName = 'Ustaz Ahmad'
         }));
         
         setTimetableData(formattedTimetable);
+      } else {
+        setTimetableData([]);
       }
     } catch (e) {
       console.error("Gagal menarik data jadual:", e);
+      setTimetableData([]);
     } finally {
       setIsTimetableLoading(false);
+    }
+  };
+
+  // 2. PENARIKAN JADUAL PENUH KELAS SELIAAN GURU
+  const fetchClassTimetableData = async () => {
+    setIsClassTimetableLoading(true);
+    try {
+      const { data: activeSession } = await supabase
+        .from('academic_sessions')
+        .select('id, name')
+        .eq('status', 'active')
+        .maybeSingle();
+
+      if (!activeSession) {
+        setActiveSessionInfo('Tiada Sesi Aktif');
+        setClassTimetableData([]);
+        setMyClassInfo(null);
+        setIsClassTimetableLoading(false);
+        return;
+      }
+
+      setActiveSessionInfo(activeSession.name);
+
+      const cleanName = (n: string) => (n || '').replace(/^(ustaz|ustazah|cikgu|guru|en|encik|tuan|puan)\s+/i, '').trim().toLowerCase();
+      const teacherNameClean = cleanName(guruProfile.name);
+
+      const { data: classesData } = await supabase
+        .from('classes')
+        .select('id, name, teacher_id, teacher_name');
+
+      let targetClass: { id: string; name: string } | null = null;
+      if (classesData) {
+        const found = classesData.find((c: any) => {
+          const matchId = c.teacher_id && c.teacher_id === teacherId;
+          const matchName = cleanName(c.teacher_name) === teacherNameClean || 
+                            (c.teacher_name && teacherNameClean && cleanName(c.teacher_name).includes(teacherNameClean));
+          return matchId || matchName;
+        });
+
+        if (found) {
+          targetClass = { id: found.id, name: found.name };
+        }
+      }
+
+      setMyClassInfo(targetClass);
+
+      if (!targetClass) {
+        setClassTimetableData([]);
+        setIsClassTimetableLoading(false);
+        return;
+      }
+
+      const [timeRes, ttRes] = await Promise.all([
+        supabase.from('time_slots').select('id, name').order('created_at', { ascending: true }),
+        supabase.from('timetable').select('*').eq('class_id', targetClass.id).eq('session_id', activeSession.id)
+      ]);
+
+      if (timeRes.data && timeRes.data.length > 0) {
+        setTimeSlotsList(timeRes.data);
+      } else {
+        setTimeSlotsList([
+          { id: '1', name: '08:00 AM - 10:00 AM' },
+          { id: '2', name: '10:00 AM - 10:30 AM (Rehat)' },
+          { id: '3', name: '10:30 AM - 12:30 PM' },
+          { id: '4', name: '02:00 PM - 04:00 PM' }
+        ]);
+      }
+
+      if (ttRes.data) {
+        const formatted: TimetableSlot[] = ttRes.data.map((t: any) => ({
+          id: t.id,
+          classId: t.class_id,
+          className: targetClass?.name || 'Kelas',
+          day: t.day,
+          timeSlot: t.time_slot,
+          subject: t.subject,
+          room: t.room_name || '-',
+          mode: t.mode,
+          teacher: t.teacher_name
+        }));
+        setClassTimetableData(formatted);
+      } else {
+        setClassTimetableData([]);
+      }
+    } catch (e) {
+      console.error("Gagal menarik data jadual penuh kelas:", e);
+      setClassTimetableData([]);
+    } finally {
+      setIsClassTimetableLoading(false);
     }
   };
 
@@ -257,8 +377,18 @@ export default function DashboardGuruLayout({ children, userName = 'Ustaz Ahmad'
     fetchTimetableData();
   };
 
-  const getSlot = (day: string, time: string) => {
+  const handleOpenClassTimetable = () => {
+    setIsMobileMenuOpen(false);
+    setShowClassTimetableModal(true);
+    fetchClassTimetableData();
+  };
+
+  const getPersonalSlot = (day: string, time: string) => {
     return timetableData.find(t => t.day === day && t.timeSlot === time);
+  };
+
+  const getClassSlot = (day: string, time: string) => {
+    return classTimetableData.find(t => t.day === day && t.timeSlot === time);
   };
 
   const markMessageDone = async (msgId: string, e?: React.MouseEvent) => {
@@ -299,9 +429,6 @@ export default function DashboardGuruLayout({ children, userName = 'Ustaz Ahmad'
     }
   };
 
-  // =========================================================================
-  // FUNGSI LOG KELUAR & KEMASKINI MASA KELUAR (TIME OUT)
-  // =========================================================================
   const handleConfirmLogout = async () => {
     setIsLoggingOut(true);
     try {
@@ -344,7 +471,92 @@ export default function DashboardGuruLayout({ children, userName = 'Ustaz Ahmad'
   return (
     <div style={{ display: 'flex', minHeight: '100vh', backgroundColor: '#f8fafc', position: 'relative' }}>
       
-      {/* LAPISAN KABUR (BACKDROP) MUDAH ALIH & TABLET */}
+      {/* TAMPALAN FIX: CSS CETAKAN KHUSUS APABILA MODAL JADUAL DIBUKA */}
+      {(showTimetableModal || showClassTimetableModal) && (
+        <style dangerouslySetInnerHTML={{ __html: `
+          @media print {
+            @page {
+              size: landscape;
+              margin: 0.8cm;
+            }
+            body {
+              background: #ffffff !important;
+            }
+            body * {
+              visibility: hidden !important;
+            }
+            /* SEMBUNYIKAN SECARA MUTLAK SEMUA KANDUNGAN HALAMAN (CONTOHNYA LAPORAN KEHADIRAN) */
+            .page-body-container,
+            .page-body-container * {
+              display: none !important;
+              visibility: hidden !important;
+            }
+            .no-print {
+              display: none !important;
+            }
+            /* AKTIFKAN HANYA MODAL JADUAL */
+            .modal-overlay {
+              position: static !important;
+              background: transparent !important;
+              padding: 0 !important;
+              margin: 0 !important;
+              width: 100% !important;
+              height: auto !important;
+              display: block !important;
+            }
+            .printable-modal {
+              position: static !important;
+              max-width: 100% !important;
+              max-height: none !important;
+              width: 100% !important;
+              height: auto !important;
+              overflow: visible !important;
+              box-shadow: none !important;
+              border: none !important;
+              display: block !important;
+              padding: 0 !important;
+              margin: 0 !important;
+            }
+            .printable-modal,
+            .printable-modal * {
+              visibility: visible !important;
+            }
+            .print-area {
+              padding: 0 !important;
+              background: #ffffff !important;
+              overflow: visible !important;
+              border: none !important;
+            }
+            .print-area > div {
+              border: 1px solid #cbd5e1 !important;
+              box-shadow: none !important;
+            }
+            .print-only {
+              display: flex !important;
+            }
+            .print-header {
+              flex-direction: column !important;
+              align-items: center !important;
+              margin-bottom: 1.5rem !important;
+            }
+            .print-footer {
+              flex-direction: row !important;
+              justify-content: space-between !important;
+            }
+            table {
+              width: 100% !important;
+              min-width: 100% !important;
+              border-collapse: collapse !important;
+            }
+            th, td {
+              -webkit-print-color-adjust: exact !important;
+              print-color-adjust: exact !important;
+            }
+          }
+        `}} />
+      )}
+
+      {/* LAPISAN KABUR (BACKDROP) */}
       {isMobileMenuOpen && (
         <div 
           className="mobile-backdrop no-print"
@@ -352,7 +564,7 @@ export default function DashboardGuruLayout({ children, userName = 'Ustaz Ahmad'
         />
       )}
 
-      {/* BAR SISI (DESKTOP KEKAL, TABLET/MOBILE SLIDE-OVER DRAWER) */}
+      {/* BAR SISI */}
       <aside className={`sidebar no-print ${isMobileMenuOpen ? 'open' : ''}`}>
         <div style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid #1e293b', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
@@ -400,33 +612,101 @@ export default function DashboardGuruLayout({ children, userName = 'Ustaz Ahmad'
               </Link>
             </li>
             
+            {/* SEPARATOR / INDUK MENU JADUAL WAKTU */}
             <li>
-              <button 
-                type="button"
-                onClick={handleOpenTimetable}
-                style={{ 
-                  width: '100%', 
-                  display: 'flex', 
-                  alignItems: 'center', 
-                  gap: '0.75rem', 
-                  padding: '0.8rem 1.5rem', 
-                  backgroundColor: showTimetableModal ? '#1e293b' : 'transparent', 
-                  border: 'none', 
-                  borderLeft: showTimetableModal ? '4px solid #10b981' : '4px solid transparent', 
-                  color: showTimetableModal ? '#ffffff' : '#94a3b8', 
-                  fontFamily: 'inherit',
-                  fontSize: '0.85rem', 
-                  fontWeight: 600, 
-                  transition: 'all 0.2s', 
-                  cursor: 'pointer', 
-                  textAlign: 'left', 
-                  justifyContent: 'flex-start',
-                  lineHeight: 'normal'
-                }}
-              >
-                <CalendarDays size={18} />
-                <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Jadual Waktu Peribadi</span>
-              </button>
+              <div>
+                <button 
+                  type="button"
+                  onClick={() => setIsTimetableSubmenuOpen(!isTimetableSubmenuOpen)}
+                  style={{ 
+                    width: '100%', 
+                    display: 'flex', 
+                    alignItems: 'center', 
+                    justifyContent: 'space-between',
+                    padding: '0.8rem 1.5rem', 
+                    backgroundColor: (showTimetableModal || showClassTimetableModal) ? '#1e293b' : 'transparent', 
+                    border: 'none', 
+                    borderLeft: (showTimetableModal || showClassTimetableModal) ? '4px solid #10b981' : '4px solid transparent', 
+                    color: (showTimetableModal || showClassTimetableModal) ? '#ffffff' : '#94a3b8', 
+                    fontFamily: 'inherit',
+                    fontSize: '0.85rem', 
+                    fontWeight: 600, 
+                    transition: 'all 0.2s', 
+                    cursor: 'pointer', 
+                    textAlign: 'left',
+                    lineHeight: 'normal'
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                    <CalendarDays size={18} />
+                    <span>Jadual Waktu</span>
+                  </div>
+                  <ChevronDown 
+                    size={15} 
+                    style={{ 
+                      transform: isTimetableSubmenuOpen ? 'rotate(180deg)' : 'rotate(0deg)', 
+                      transition: 'transform 0.2s ease',
+                      color: '#64748b'
+                    }} 
+                  />
+                </button>
+
+                {/* SUBMENU JADUAL WAKTU */}
+                {isTimetableSubmenuOpen && (
+                  <ul style={{ listStyle: 'none', padding: '0.3rem 0 0.4rem 2.8rem', margin: 0, display: 'flex', flexDirection: 'column', gap: '0.2rem', background: '#0b1329' }}>
+                    <li>
+                      <button
+                        type="button"
+                        onClick={handleOpenTimetable}
+                        style={{
+                          width: '100%',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.6rem',
+                          padding: '0.55rem 0.75rem',
+                          backgroundColor: showTimetableModal ? '#1e293b' : 'transparent',
+                          border: 'none',
+                          borderRadius: '6px',
+                          color: showTimetableModal ? '#38bdf8' : '#cbd5e1',
+                          fontFamily: 'inherit',
+                          fontSize: '0.8rem',
+                          fontWeight: showTimetableModal ? 700 : 500,
+                          cursor: 'pointer',
+                          textAlign: 'left'
+                        }}
+                      >
+                        <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: showTimetableModal ? '#38bdf8' : '#64748b' }}></span>
+                        <span>Jadual Waktu Peribadi</span>
+                      </button>
+                    </li>
+                    <li>
+                      <button
+                        type="button"
+                        onClick={handleOpenClassTimetable}
+                        style={{
+                          width: '100%',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.6rem',
+                          padding: '0.55rem 0.75rem',
+                          backgroundColor: showClassTimetableModal ? '#1e293b' : 'transparent',
+                          border: 'none',
+                          borderRadius: '6px',
+                          color: showClassTimetableModal ? '#10b981' : '#cbd5e1',
+                          fontFamily: 'inherit',
+                          fontSize: '0.8rem',
+                          fontWeight: showClassTimetableModal ? 700 : 500,
+                          cursor: 'pointer',
+                          textAlign: 'left'
+                        }}
+                      >
+                        <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: showClassTimetableModal ? '#10b981' : '#64748b' }}></span>
+                        <span>Jadual Penuh Kelas</span>
+                      </button>
+                    </li>
+                  </ul>
+                )}
+              </div>
             </li>
 
             <li>
@@ -498,7 +778,7 @@ export default function DashboardGuruLayout({ children, userName = 'Ustaz Ahmad'
           
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
             <button 
-              type="button"
+              type="button" 
               className="mobile-hamburger-btn"
               onClick={() => setIsMobileMenuOpen(true)}
               aria-label="Buka Menu"
@@ -554,7 +834,7 @@ export default function DashboardGuruLayout({ children, userName = 'Ustaz Ahmad'
             {/* NOTIFIKASI */}
             <div style={{ position: 'relative' }} ref={notifRef}>
               <button 
-                type="button"
+                type="button" 
                 onClick={() => setShowNotifMenu(!showNotifMenu)}
                 style={{ position: 'relative', background: '#fff', border: '1px solid #e2e8f0', width: '36px', height: '36px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#475569' }}
               >
@@ -619,14 +899,12 @@ export default function DashboardGuruLayout({ children, userName = 'Ustaz Ahmad'
           </div>
         </header>
 
-        {/* KAWASAN KANDUNGAN HALAMAN */}
-        <div className="page-body-container">
+        {/* KAWASAN KANDUNGAN HALAMAN (DILINDUNGI DARIPADA CETAKAN JIKA MODAL JADUAL DIBUKA) */}
+        <div className={`page-body-container ${(showTimetableModal || showClassTimetableModal) ? 'no-print' : ''}`}>
           {children}
         </div>
 
-        {/* ==============================================================
-            BOTTOM NAVIGATION BAR (KHUSUS SMARTPHONE < 768px)
-        ============================================================== */}
+        {/* BOTTOM NAVIGATION BAR */}
         <nav className="bottom-nav-bar no-print">
           <Link href="/guru/dashboard" className={`bottom-nav-item ${isActive('/guru/dashboard') ? 'active' : ''}`}>
             <LayoutDashboard size={19} />
@@ -691,10 +969,10 @@ export default function DashboardGuruLayout({ children, userName = 'Ustaz Ahmad'
                   <textarea 
                     rows={4} 
                     placeholder="Taipkan penjelasan atau jawapan anda di sini..." 
-                    value={replyText}
-                    onChange={(e) => setReplyText(e.target.value)}
-                    required
-                    style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.9rem', outline: 'none', resize: 'vertical' }}
+                    value={replyText} 
+                    onChange={(e) => setReplyText(e.target.value)} 
+                    required 
+                    style={{ width: '100%', padding: '0.75rem', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.9rem', outline: 'none', resize: 'vertical' }} 
                   />
                 </div>
 
@@ -720,18 +998,27 @@ export default function DashboardGuruLayout({ children, userName = 'Ustaz Ahmad'
           </div>
         )}
 
-        {/* MODAL JADUAL WAKTU PERIBADI */}
+        {/* ==============================================================
+            MODAL 1: JADUAL WAKTU PERIBADI GURU
+        ============================================================== */}
         {showTimetableModal && (
           <div className="modal-overlay" style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15, 23, 42, 0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, backdropFilter: 'blur(4px)', padding: '1rem' }}>
             <div className="printable-modal" style={{ backgroundColor: '#ffffff', borderRadius: '16px', width: '100%', maxWidth: '1100px', maxHeight: '90vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)' }}>
               
               <div className="no-print" style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#0f172a', color: '#fff' }}>
-                <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  <CalendarDays size={18} color="#38bdf8" /> Jadual Waktu Peribadi Guru
-                </h3>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                  <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <CalendarDays size={18} color="#38bdf8" /> Jadual Waktu Peribadi Guru
+                  </h3>
+                  {activeSessionInfo && (
+                    <span style={{ fontSize: '0.75rem', background: '#1e293b', color: '#38bdf8', padding: '0.2rem 0.6rem', borderRadius: '6px', border: '1px solid #334155', fontWeight: 700 }}>
+                      Sesi: {activeSessionInfo}
+                    </span>
+                  )}
+                </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
                   <button onClick={() => window.print()} style={{ background: '#0ea5e9', color: '#fff', border: 'none', padding: '0.45rem 0.9rem', borderRadius: '6px', fontSize: '0.82rem', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <Printer size={15} /> Cetak
+                    <Printer size={15} /> Cetak Jadual Peribadi
                   </button>
                   <button onClick={() => setShowTimetableModal(false)} style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', padding: '0.2rem' }}>
                     <X size={22} />
@@ -747,11 +1034,11 @@ export default function DashboardGuruLayout({ children, userName = 'Ustaz Ahmad'
                 ) : (
                   <div style={{ background: '#fff', borderRadius: '12px', border: '1px solid #e2e8f0', boxShadow: '0 4px 6px rgba(0,0,0,0.02)', overflow: 'hidden' }}>
                     
-                    <div className="print-only" style={{ display: 'none', textAlign: 'center', padding: '2rem 1rem 1.5rem 1rem', borderBottom: '2px solid #0f172a' }}>
-                      <h2 style={{ margin: '0 0 0.5rem 0', fontSize: '1.6rem', fontWeight: 800, color: '#0f172a' }}>Maahad Tahfiz HuffazPro Malaysia</h2>
-                      <h3 style={{ margin: '0 0 0.2rem 0', fontSize: '1.2rem', color: '#334155' }}>Jadual Waktu Pengajian (Peribadi)</h3>
-                      <p style={{ margin: 0, fontSize: '0.9rem', color: '#64748b', fontWeight: 600 }}>
-                        Nama Guru: <span style={{ color: '#0062ff' }}>{guruProfile.name}</span>
+                    <div className="print-only print-header" style={{ display: 'none', textAlign: 'center', padding: '1.5rem 1rem 1rem 1rem', borderBottom: '2px solid #0f172a' }}>
+                      <h2 style={{ margin: '0 0 0.4rem 0', fontSize: '1.5rem', fontWeight: 800, color: '#0f172a' }}>Maahad Tahfiz HuffazPro Malaysia</h2>
+                      <h3 style={{ margin: '0 0 0.2rem 0', fontSize: '1.15rem', color: '#334155' }}>Jadual Waktu Pengajian (Peribadi Guru)</h3>
+                      <p style={{ margin: 0, fontSize: '0.85rem', color: '#64748b', fontWeight: 600 }}>
+                        Nama Guru: <span style={{ color: '#0062ff', fontWeight: 700 }}>{guruProfile.name}</span> {activeSessionInfo ? `| Sesi: ${activeSessionInfo}` : ''}
                       </p>
                     </div>
 
@@ -770,7 +1057,7 @@ export default function DashboardGuruLayout({ children, userName = 'Ustaz Ahmad'
                             <tr key={day} style={{ borderBottom: '1px solid #e2e8f0' }}>
                               <td style={{ padding: '0.85rem', fontWeight: 800, background: '#f8fafc', borderRight: '1px solid #e2e8f0', borderLeft: '1px solid #e2e8f0', color: '#0f172a', fontSize: '0.82rem' }}>{day}</td>
                               {timeSlotsList.map(time => {
-                                const slot = getSlot(day, time.name);
+                                const slot = getPersonalSlot(day, time.name);
                                 return (
                                   <td key={`${day}-${time.id}`} style={{ padding: '0.4rem', borderRight: '1px solid #e2e8f0', verticalAlign: 'top', height: '100px' }}>
                                     {slot ? (
@@ -816,8 +1103,133 @@ export default function DashboardGuruLayout({ children, userName = 'Ustaz Ahmad'
                       </table>
                     </div>
 
-                    <div className="print-only" style={{ display: 'none', marginTop: '2rem', padding: '0 1rem 1rem 1rem', justifyContent: 'space-between', fontSize: '0.75rem', color: '#64748b' }}>
+                    <div className="print-only print-footer" style={{ display: 'none', marginTop: '1.5rem', padding: '0 1rem 1rem 1rem', justifyContent: 'space-between', fontSize: '0.75rem', color: '#64748b' }}>
                       <span>Dicetak oleh: {guruProfile.name}</span>
+                      <span>Tarikh Cetakan: {new Date().toLocaleDateString('ms-MY')}</span>
+                    </div>
+
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ==============================================================
+            MODAL 2: JADUAL PENUH KELAS SELIAAN GURU KELAS
+        ============================================================== */}
+        {showClassTimetableModal && (
+          <div className="modal-overlay" style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15, 23, 42, 0.75)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, backdropFilter: 'blur(4px)', padding: '1rem' }}>
+            <div className="printable-modal" style={{ backgroundColor: '#ffffff', borderRadius: '16px', width: '100%', maxWidth: '1150px', maxHeight: '90vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)' }}>
+              
+              <div className="no-print" style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#064e3b', color: '#fff' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                  <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <BookOpen size={18} color="#34d399" /> Jadual Penuh Kelas: {myClassInfo ? myClassInfo.name : 'Tiada Kelas Seliaan'}
+                  </h3>
+                  {activeSessionInfo && (
+                    <span style={{ fontSize: '0.75rem', background: '#047857', color: '#d1fae5', padding: '0.2rem 0.6rem', borderRadius: '6px', border: '1px solid #059669', fontWeight: 700 }}>
+                      Sesi: {activeSessionInfo}
+                    </span>
+                  )}
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                  <button onClick={() => window.print()} disabled={!myClassInfo} style={{ background: '#10b981', color: '#fff', border: 'none', padding: '0.45rem 0.9rem', borderRadius: '6px', fontSize: '0.82rem', fontWeight: 700, cursor: !myClassInfo ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', gap: '6px', opacity: !myClassInfo ? 0.6 : 1 }}>
+                    <Printer size={15} /> Cetak Jadual Kelas
+                  </button>
+                  <button onClick={() => setShowClassTimetableModal(false)} style={{ background: 'transparent', border: 'none', color: '#a7f3d0', cursor: 'pointer', padding: '0.2rem' }}>
+                    <X size={22} />
+                  </button>
+                </div>
+              </div>
+
+              <div style={{ flex: 1, overflowY: 'auto', padding: '1.25rem', background: '#f8fafc' }} className="print-area">
+                {isClassTimetableLoading ? (
+                  <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '280px', color: '#059669' }}>
+                    <Loader2 className="animate-spin" size={30} />
+                  </div>
+                ) : !myClassInfo ? (
+                  <div style={{ background: '#fff', borderRadius: '12px', border: '1px dashed #cbd5e1', padding: '3.5rem 1.5rem', textAlign: 'center', color: '#64748b' }}>
+                    <BookOpen size={48} color="#cbd5e1" style={{ margin: '0 auto 1rem auto' }} />
+                    <h3 style={{ margin: '0 0 0.5rem 0', color: '#0f172a', fontSize: '1.2rem', fontWeight: 800 }}>Tiada Kelas Seliaan Ditemui</h3>
+                    <p style={{ margin: 0, fontSize: '0.9rem', maxWidth: '480px', marginInline: 'auto' }}>
+                      Anda belum ditugaskan sebagai Guru Kelas bagi mana-mana kelas untuk sesi akademik aktif ini. Sila hubungi pihak pentadbir untuk penetapan kelas.
+                    </p>
+                  </div>
+                ) : (
+                  <div style={{ background: '#fff', borderRadius: '12px', border: '1px solid #e2e8f0', boxShadow: '0 4px 6px rgba(0,0,0,0.02)', overflow: 'hidden' }}>
+                    
+                    <div className="print-only print-header" style={{ display: 'none', textAlign: 'center', padding: '1.5rem 1rem 1rem 1rem', borderBottom: '2px solid #064e3b' }}>
+                      <h2 style={{ margin: '0 0 0.4rem 0', fontSize: '1.5rem', fontWeight: 800, color: '#0f172a' }}>Maahad Tahfiz HuffazPro Malaysia</h2>
+                      <h3 style={{ margin: '0 0 0.2rem 0', fontSize: '1.15rem', color: '#047857' }}>Jadual Waktu Penuh Kelas {myClassInfo.name}</h3>
+                      <p style={{ margin: 0, fontSize: '0.85rem', color: '#64748b', fontWeight: 600 }}>
+                        Guru Kelas: <span style={{ color: '#0f172a', fontWeight: 700 }}>{guruProfile.name}</span> {activeSessionInfo ? `| Sesi: ${activeSessionInfo}` : ''}
+                      </p>
+                    </div>
+
+                    <div style={{ overflowX: 'auto' }}>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'center', minWidth: '750px' }}>
+                        <thead>
+                          <tr style={{ background: '#064e3b', color: '#fff' }}>
+                            <th style={{ padding: '0.85rem', width: '90px', borderRight: '1px solid #047857', borderBottom: '1px solid #047857', fontSize: '0.8rem' }}>HARI \ MASA</th>
+                            {timeSlotsList.map(time => (
+                              <th key={time.id} style={{ padding: '0.85rem', borderRight: '1px solid #047857', borderBottom: '1px solid #047857', fontSize: '0.8rem', fontWeight: 700 }}>{time.name}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {DAYS.map(day => (
+                            <tr key={day} style={{ borderBottom: '1px solid #e2e8f0' }}>
+                              <td style={{ padding: '0.85rem', fontWeight: 800, background: '#f8fafc', borderRight: '1px solid #e2e8f0', borderLeft: '1px solid #e2e8f0', color: '#0f172a', fontSize: '0.82rem' }}>{day}</td>
+                              {timeSlotsList.map(time => {
+                                const slot = getClassSlot(day, time.name);
+                                return (
+                                  <td key={`${day}-${time.id}`} style={{ padding: '0.4rem', borderRight: '1px solid #e2e8f0', verticalAlign: 'top', height: '100px' }}>
+                                    {slot ? (
+                                      <div 
+                                        style={{ 
+                                          background: slot.mode === 'Rehat' ? '#f8fafc' : slot.mode === 'Live' ? '#eff6ff' : '#f0fdf4', 
+                                          border: `1px solid ${slot.mode === 'Rehat' ? '#e2e8f0' : slot.mode === 'Live' ? '#bfdbfe' : '#bbf7d0'}`, 
+                                          borderRadius: '8px', 
+                                          padding: '0.6rem', 
+                                          height: '100%', 
+                                          minHeight: '85px',
+                                          display: 'flex', 
+                                          flexDirection: 'column', 
+                                          justifyContent: 'center', 
+                                          position: 'relative'
+                                        }}
+                                      >
+                                        {slot.mode !== 'Rehat' && (
+                                          <span style={{ position: 'absolute', top: '4px', right: '4px', fontSize: '0.62rem', background: slot.mode === 'Live' ? '#dbeafe' : '#dcfce7', color: slot.mode === 'Live' ? '#1e40af' : '#166534', padding: '1px 5px', borderRadius: '4px', fontWeight: 700 }}>{slot.mode}</span>
+                                        )}
+                                        <h4 style={{ margin: '0 0 0.2rem 0', fontSize: '0.82rem', color: slot.mode === 'Rehat' ? '#64748b' : '#0f172a', fontWeight: 800 }}>{slot.subject}</h4>
+                                        
+                                        {slot.mode !== 'Rehat' && (
+                                          <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', marginTop: '3px' }}>
+                                            <p style={{ margin: 0, fontSize: '0.72rem', color: '#047857', fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '3px' }}>
+                                              <Users size={11} /> {slot.teacher}
+                                            </p>
+                                            <p style={{ margin: 0, fontSize: '0.65rem', color: '#64748b', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '3px' }}>
+                                              <MapPin size={10} /> {slot.room !== '-' ? slot.room : 'Tiada Bilik'}
+                                            </p>
+                                          </div>
+                                        )}
+                                      </div>
+                                    ) : (
+                                      <div style={{ height: '100%', minHeight: '85px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#cbd5e1', fontSize: '0.72rem', border: '1px dashed #e2e8f0', borderRadius: '8px' }}>Kosong</div>
+                                    )}
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    <div className="print-only print-footer" style={{ display: 'none', marginTop: '1.5rem', padding: '0 1rem 1rem 1rem', justifyContent: 'space-between', fontSize: '0.75rem', color: '#64748b' }}>
+                      <span>Dicetak oleh Guru Kelas: {guruProfile.name}</span>
                       <span>Tarikh Cetakan: {new Date().toLocaleDateString('ms-MY')}</span>
                     </div>
 
@@ -850,7 +1262,6 @@ export default function DashboardGuruLayout({ children, userName = 'Ustaz Ahmad'
 
       {/* STYLES RESPONSIVE MUDAH ALIH & TABLET */}
       <style jsx global>{`
-        /* ASAS SIDEBAR DESKTOP */
         .sidebar {
           width: 260px;
           background-color: #0f172a;
@@ -933,14 +1344,10 @@ export default function DashboardGuruLayout({ children, userName = 'Ustaz Ahmad'
           z-index: 100;
         }
 
-        /* BOTTOM NAV BAR (TERSEMBUNYI DI DESKTOP & TABLET BESAR) */
         .bottom-nav-bar {
           display: none;
         }
 
-        /* ==============================================================
-            TABLET RESPONSIVE (Skrin < 1024px)
-        ============================================================== */
         @media (max-width: 1023px) {
           .sidebar {
             transform: translateX(-100%);
@@ -977,15 +1384,12 @@ export default function DashboardGuruLayout({ children, userName = 'Ustaz Ahmad'
           }
         }
 
-        /* ==============================================================
-            SMARTPHONE RESPONSIVE (Skrin < 768px)
-        ============================================================== */
         @media (max-width: 767px) {
           .badge-kehadiran-desktop {
-            display: none; /* Jimatkan ruang header */
+            display: none;
           }
           .header-date-time {
-            display: none; /* Ringkaskan header telefon */
+            display: none;
           }
           .notif-dropdown {
             width: calc(100vw - 2rem);
@@ -996,7 +1400,6 @@ export default function DashboardGuruLayout({ children, userName = 'Ustaz Ahmad'
             padding-bottom: calc(75px + env(safe-area-inset-bottom, 0px)) !important;
           }
           
-          /* AKTIFKAN BOTTOM NAVIGATION BAR */
           .bottom-nav-bar {
             display: flex;
             position: fixed;
@@ -1038,7 +1441,6 @@ export default function DashboardGuruLayout({ children, userName = 'Ustaz Ahmad'
           }
         }
 
-        /* CETAKAN */
         @media print {
           body * { visibility: hidden; }
           .modal-overlay { position: absolute; left: 0; top: 0; background: none; }

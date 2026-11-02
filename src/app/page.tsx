@@ -1,12 +1,12 @@
 'use client';
 
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { 
   Mail, Lock, EyeOff, Eye, ArrowRight, ShieldCheck, 
   User, Users, GraduationCap, Camera, ChevronLeft, BookOpen, 
-  KeyRound, Send, FileText, UserCheck, Loader2, X, Plus
+  KeyRound, Send, FileText, UserCheck, Loader2, X, Plus, AlertCircle
 } from 'lucide-react';
 
 export default function LoginPage() {
@@ -32,8 +32,37 @@ export default function LoginPage() {
   const [currentUser, setCurrentUser] = useState<any>(null);
   const [formData, setFormData] = useState<any>({});
   
+  // State Pendaftaran Sesi Baharu (Global System Status)
+  const [openSession, setOpenSession] = useState<{ id: string, name: string } | null>(null);
+  const [isFetchingSession, setIsFetchingSession] = useState(true);
+
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const certInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    // 1. Tarik status pendaftaran dari academic_sessions (Hanya sesi Akan Datang yang dibuka)
+    const checkRegistrationStatus = async () => {
+      try {
+        const { data } = await supabase
+          .from('academic_sessions')
+          .select('id, name')
+          .eq('status', 'upcoming')
+          .eq('registration_open', true)
+          .limit(1)
+          .maybeSingle();
+
+        if (data) {
+          setOpenSession(data);
+        }
+      } catch (err) {
+        console.error("Gagal menarik status pendaftaran:", err);
+      } finally {
+        setIsFetchingSession(false);
+      }
+    };
+
+    checkRegistrationStatus();
+  }, []);
 
   // =========================================================================
   // FUNGSI 1: LOG MASUK (SUPABASE AUTH & PROFILES)
@@ -84,6 +113,13 @@ export default function LoginPage() {
   // =========================================================================
   const handleSimpleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
+    
+    // Halang pendaftaran jika pendaftaran ditutup khusus untuk Pelajar
+    if (!openSession && selectedRole === 'Pelajar') {
+      alert('Maaf, pendaftaran kemasukan baharu untuk sesi ini telah ditutup. Sila hubungi pihak Maahad.');
+      return;
+    }
+
     if (regPassword !== regConfirmPassword) {
       alert('Ralat: Kata laluan dan pengesahan kata laluan tidak sepadan!');
       return;
@@ -100,6 +136,7 @@ export default function LoginPage() {
       if (authError) throw authError;
 
       if (authData.user) {
+        // Daftar profil asas
         const { error: profileError } = await supabase
           .from('profiles')
           .upsert(
@@ -114,6 +151,21 @@ export default function LoginPage() {
           );
 
         if (profileError) throw profileError;
+
+        // **LOGIK PENDAFTARAN DINAMIK:** Jika Pelajar, ikat mereka ke Sesi Pendaftaran yang Terbuka (Upcoming)
+        if (selectedRole === 'Pelajar' && openSession) {
+          try {
+            await supabase.from('class_enrollments').insert([
+              { 
+                student_id: authData.user.id, 
+                session_id: openSession.id,
+                status: 'Menunggu' // Status daftar baru sebelum admin assign kelas
+              }
+            ]);
+          } catch(e) {
+            console.warn("Gagal menetapkan sesi pendaftaran pelajar", e);
+          }
+        }
       }
 
       alert('Pendaftaran berjaya! Sila log masuk untuk melengkapkan maklumat profil anda.');
@@ -229,7 +281,7 @@ export default function LoginPage() {
         <div className="login-brand-panel">
           <div className="brand-bg-pattern"></div>
 
-          <h2 className="brand-title">HUFFAZ PRO</h2>
+          <h2 className="brand-title">SmartHuffaz</h2>
 
           <div className="brand-center-icon">
             <div className="brand-icon-glow"></div>
@@ -239,7 +291,7 @@ export default function LoginPage() {
           <div className="brand-footer-text">
             <h3 style={{ fontSize: '1.4rem', color: '#ffffff', fontWeight: 700, margin: '0 0 0.5rem 0' }}>Sistem Pengurusan Pintar</h3>
             <p style={{ color: 'rgba(255,255,255,0.9)', fontSize: '0.9rem', margin: 0, lineHeight: 1.5, maxWidth: '90%' }}>
-              Alami revolusi pengurusan maahad dengan integrasi data menyeluruh, pemantauan prestasi masa nyata, dan automasi pentadbiran.
+              Alami revolusi pengurusan hafazan dengan integrasi data menyeluruh, pemantauan prestasi masa nyata, dan automasi pentadbiran.
             </p>
           </div>
         </div>
@@ -250,12 +302,24 @@ export default function LoginPage() {
           {/* VIEW: LOG MASUK */}
           {view === 'login' && (
             <div style={{ margin: 'auto 0' }}>
+              
               <div style={{ width: '48px', height: '48px', borderRadius: '12px', background: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '1.5rem' }}>
                 <ShieldCheck size={24} color="#0f172a" />
               </div>
               
-              <h2 style={{ fontSize: '1.85rem', fontWeight: 800, color: '#0f172a', margin: '0 0 0.4rem 0' }}>Selamat Kembali</h2>
+              <h2 style={{ fontSize: '1.85rem', fontWeight: 800, color: '#0f172a', margin: '0 0 0.4rem 0' }}>Selamat Datang</h2>
               <p style={{ color: '#64748b', fontSize: '0.88rem', margin: '0 0 1.75rem 0' }}>Log masuk untuk mengakses portal rasmi anda</p>
+
+              {/* PENGUMUMAN PENDAFTARAN PELAJAR DIBUKA */}
+              {!isFetchingSession && openSession && (
+                <div style={{ background: '#f0fdf4', border: '1px solid #86efac', padding: '1rem', borderRadius: '12px', marginBottom: '1.5rem', display: 'flex', alignItems: 'flex-start', gap: '0.75rem' }}>
+                  <AlertCircle size={20} color="#16a34a" style={{ flexShrink: 0, marginTop: '2px' }} />
+                  <div>
+                    <h4 style={{ margin: '0 0 0.25rem 0', color: '#166534', fontSize: '0.9rem', fontWeight: 800 }}>Pendaftaran Baharu Dibuka!</h4>
+                    <p style={{ margin: 0, color: '#15803d', fontSize: '0.8rem', lineHeight: '1.4' }}>Pendaftaran pelajar kemasukan <strong>{openSession.name}</strong> kini boleh dilakukan melalui pautan pendaftaran di bawah.</p>
+                  </div>
+                </div>
+              )}
 
               <form onSubmit={handleLogin} style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
                 <div>
@@ -304,11 +368,13 @@ export default function LoginPage() {
                 </button>
               </form>
 
+              {/* BUTANG PENDAFTARAN: SENTIASA MUNCUL UNTUK GURU/IBU BAPA */}
               <div style={{ textAlign: 'center', marginTop: '2.5rem' }}>
                 <p style={{ margin: 0, fontSize: '0.88rem', color: '#64748b' }}>
                   Belum mempunyai akaun? <span onClick={() => setView('register-role')} style={{ color: '#a855f7', fontWeight: 700, cursor: 'pointer' }}>Daftar Akaun Baru</span>
                 </p>
               </div>
+
             </div>
           )}
 
@@ -352,14 +418,19 @@ export default function LoginPage() {
               <p style={{ color: '#64748b', fontSize: '0.88rem', margin: '0 0 1.5rem 0' }}>Pilih peranan untuk mendaftar ke dalam sistem.</p>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-                <div onClick={() => { setSelectedRole('Pelajar'); setView('register-simple'); }} style={{ border: '2px solid #e2e8f0', background: '#fff', borderRadius: '14px', padding: '1.25rem', display: 'flex', alignItems: 'center', gap: '1rem', cursor: 'pointer', transition: 'all 0.2s' }}>
-                  <div style={{ background: '#eff6ff', padding: '0.85rem', borderRadius: '10px', color: '#0062ff' }}><BookOpen size={22}/></div>
-                  <div style={{ flex: 1 }}>
-                    <h3 style={{ margin: '0 0 0.15rem 0', color: '#0f172a', fontSize: '1.05rem' }}>Pelajar</h3>
+                
+                {/* HANYA MUNCUL JIKA PENDAFTARAN PELAJAR DIBUKA OLEH ADMIN */}
+                {openSession && (
+                  <div onClick={() => { setSelectedRole('Pelajar'); setView('register-simple'); }} style={{ border: '2px solid #e2e8f0', background: '#fff', borderRadius: '14px', padding: '1.25rem', display: 'flex', alignItems: 'center', gap: '1rem', cursor: 'pointer', transition: 'all 0.2s' }}>
+                    <div style={{ background: '#eff6ff', padding: '0.85rem', borderRadius: '10px', color: '#0062ff' }}><BookOpen size={22}/></div>
+                    <div style={{ flex: 1 }}>
+                      <h3 style={{ margin: '0 0 0.15rem 0', color: '#0f172a', fontSize: '1.05rem' }}>Pelajar Baru {openSession?.name && `(${openSession.name})`}</h3>
+                    </div>
+                    <ArrowRight size={18} color="#cbd5e1"/>
                   </div>
-                  <ArrowRight size={18} color="#cbd5e1"/>
-                </div>
+                )}
 
+                {/* SENTIASA MUNCUL: IBU BAPA / WARIS */}
                 <div onClick={() => { setSelectedRole('Waris'); setView('register-simple'); }} style={{ border: '2px solid #e2e8f0', background: '#fff', borderRadius: '14px', padding: '1.25rem', display: 'flex', alignItems: 'center', gap: '1rem', cursor: 'pointer', transition: 'all 0.2s' }}>
                   <div style={{ background: '#fef3c7', padding: '0.85rem', borderRadius: '10px', color: '#d97706' }}><Users size={22}/></div>
                   <div style={{ flex: 1 }}>
@@ -368,6 +439,7 @@ export default function LoginPage() {
                   <ArrowRight size={18} color="#cbd5e1"/>
                 </div>
 
+                {/* SENTIASA MUNCUL: GURU / STAF */}
                 <div onClick={() => { setSelectedRole('Guru'); setView('register-simple'); }} style={{ border: '2px solid #e2e8f0', background: '#fff', borderRadius: '14px', padding: '1.25rem', display: 'flex', alignItems: 'center', gap: '1rem', cursor: 'pointer', transition: 'all 0.2s' }}>
                   <div style={{ background: '#ecfdf5', padding: '0.85rem', borderRadius: '10px', color: '#059669' }}><GraduationCap size={22}/></div>
                   <div style={{ flex: 1 }}>
@@ -375,6 +447,7 @@ export default function LoginPage() {
                   </div>
                   <ArrowRight size={18} color="#cbd5e1"/>
                 </div>
+
               </div>
             </div>
           )}
@@ -387,7 +460,11 @@ export default function LoginPage() {
               </button>
               
               <h2 style={{ fontSize: '1.75rem', fontWeight: 800, color: '#0f172a', margin: '0 0 0.4rem 0' }}>Daftar Akaun {selectedRole}</h2>
-              <p style={{ color: '#64748b', fontSize: '0.88rem', margin: '0 0 1.5rem 0' }}>Sila cipta maklumat log masuk anda terlebih dahulu.</p>
+              <p style={{ color: '#64748b', fontSize: '0.88rem', margin: '0 0 1.5rem 0' }}>
+                {selectedRole === 'Pelajar' && openSession 
+                  ? `Sistem pendaftaran ini ditetapkan untuk ${openSession.name}.` 
+                  : "Sila cipta maklumat log masuk anda terlebih dahulu."}
+              </p>
 
               <form onSubmit={handleSimpleRegister} style={{ display: 'flex', flexDirection: 'column', gap: '1.15rem' }}>
                 <div>
@@ -502,7 +579,7 @@ export default function LoginPage() {
                     {/* MAKLUMAT ASAS PELAJAR */}
                     <div>
                       <h4 style={{ margin: '0 0 1rem 0', color: '#0f172a', display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '1rem', fontWeight: 800 }}>
-                        <User size={17} color="#7c3aed" /> Maklumat Pelajar
+                        <User size={17} color="#7c3aed" /> Maklumat Pelajar {openSession ? `(Sesi ${openSession.name})` : ''}
                       </h4>
                       <div className="responsive-grid-2">
                         <div><label style={labelStyle}>Nama Penuh *</label><input type="text" placeholder="cth. Ahmad bin Ali" value={formData.full_name || ''} onChange={e => setFormData({...formData, full_name: e.target.value})} required style={inputStyle} /></div>
@@ -863,7 +940,7 @@ export default function LoginPage() {
         }
 
         /* ==============================================================
-           TABLET RESPONSIVE (Skrin < 1024px)
+            TABLET RESPONSIVE (Skrin < 1024px)
         ============================================================== */
         @media (max-width: 1023px) {
           .login-page-wrapper {
@@ -885,7 +962,7 @@ export default function LoginPage() {
         }
 
         /* ==============================================================
-           SMARTPHONE RESPONSIVE (Skrin < 768px)
+            SMARTPHONE RESPONSIVE (Skrin < 768px)
         ============================================================== */
         @media (max-width: 767px) {
           .login-page-wrapper {

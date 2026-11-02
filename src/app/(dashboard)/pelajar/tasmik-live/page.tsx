@@ -266,7 +266,9 @@ export default function TasmikLivePage() {
           setSelectedSurahId(found.number);
           
           if (rekodTerakhir.halaman && rekodTerakhir.halaman !== 'Penuh') {
-            setCurrentPage(Number(rekodTerakhir.halaman));
+            // TAMPALAN FIX: Menghalang nilai NaN jika format dari DB tidak sah
+            const parsedPage = parseInt(rekodTerakhir.halaman, 10);
+            setCurrentPage(!isNaN(parsedPage) ? parsedPage : 1);
           } else {
              try {
                const res = await fetch(`https://api.alquran.cloud/v1/surah/${found.number}`);
@@ -908,7 +910,7 @@ export default function TasmikLivePage() {
                     <option value="">Pilih Surah...</option>
                     {surahsList.map((surah) => (<option key={surah.number} value={surah.number}>{surah.number}. {surah.englishName}</option>))}
                   </select>
-                  <select className={styles.filterSelect} value={currentPage} onChange={(e) => setCurrentPage(Number(e.target.value))} disabled={isLiveCall}>
+                  <select className={styles.filterSelect} value={isNaN(currentPage) ? 1 : currentPage} onChange={(e) => setCurrentPage(Number(e.target.value) || 1)} disabled={isLiveCall}>
                     {[...Array(604)].map((_, i) => (<option key={i + 1} value={i + 1}>Halaman {i + 1}</option>))}
                   </select>
                   <button className={styles.searchBtn} disabled={isLiveCall}><Search size={16} /> Cari</button>

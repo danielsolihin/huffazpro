@@ -7,7 +7,7 @@ import {
   Users, GraduationCap, UserCheck, Award, 
   Activity, Video, FileText, TrendingUp, 
   BookOpen, CheckCircle2, AlertCircle, Clock, Info, Loader2,
-  BarChart3, CalendarCheck2
+  BarChart3, CalendarCheck2, AlertTriangle, Star, ChevronRight
 } from 'lucide-react';
 import Link from 'next/link';
 
@@ -58,6 +58,8 @@ export default function AdminDashboardPage() {
   
   const [stats, setStats] = useState({
     pelajar: 0,
+    lelaki: 0,
+    perempuan: 0,
     guru: 0,
     waris: 0,
     kehadiranPelajar: 0,
@@ -79,6 +81,10 @@ export default function AdminDashboardPage() {
   const [weeklyTrends, setWeeklyTrends] = useState<{ day: string; count: number; dateStr: string }[]>([]);
   const [totalEvaluations, setTotalEvaluations] = useState(0);
 
+  // Data Prestasi (Red Flag & Leaderboard)
+  const [redFlags, setRedFlags] = useState<any[]>([]);
+  const [topStudents, setTopStudents] = useState<any[]>([]);
+
   useEffect(() => {
     setMounted(true);
 
@@ -86,11 +92,14 @@ export default function AdminDashboardPage() {
       setIsLoading(true);
       try {
         // 1. Tarik Jumlah Pengguna Sebenar dari Supabase profiles
-        const { data: users } = await supabase.from('profiles').select('id, full_name, role, class_id');
+        const { data: users } = await supabase.from('profiles').select('*');
         
         let pelajarCount = 0;
         let guruCount = 0;
         let warisCount = 0;
+        let lelakiCount = 0;
+        let perempuanCount = 0;
+
         const allStudents = (users || []).filter((u: any) => u.role === 'Pelajar');
         const allTeachers = (users || []).filter((u: any) => u.role === 'Guru');
 
@@ -98,19 +107,22 @@ export default function AdminDashboardPage() {
           pelajarCount = allStudents.length;
           guruCount = allTeachers.length;
           warisCount = users.filter((u: any) => u.role === 'Waris').length;
+
+          // Pengiraan Jantina Pelajar (mengesan lajur 'jantina' atau 'gender')
+          lelakiCount = allStudents.filter((s: any) => (s.jantina || s.gender)?.toLowerCase() === 'lelaki' || (s.jantina || s.gender)?.toLowerCase() === 'male').length;
+          perempuanCount = pelajarCount - lelakiCount;
         }
 
-        // 2. Kira Kehadiran Hari Ini (ISO & Locale matching)
+        // 2. Kira Kehadiran Hari Ini
         const now = new Date();
         const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
         const todayLocale = now.toLocaleDateString('ms-MY');
 
-        const { data: attendanceData } = await supabase
-          .from('attendance')
-          .select('user_id, status, date');
+        const { data: attendanceData } = await supabase.from('attendance').select('user_id, status, date');
 
         let hadirPelajarPct = 0;
         let hadirGuruPct = 0;
+        const absentStudents: any[] = []; // Untuk Red Flag
 
         if (attendanceData && attendanceData.length > 0) {
           const todayRecords = attendanceData.filter((a: any) => 
@@ -120,34 +132,31 @@ export default function AdminDashboardPage() {
           const studentUserIds = new Set(allStudents.map((s: any) => s.id));
           const teacherUserIds = new Set(allTeachers.map((t: any) => t.id));
 
-          const hadirP = todayRecords.filter((a: any) => 
-            studentUserIds.has(a.user_id) && 
-            (a.status?.toLowerCase().includes('hadir') && !a.status?.toLowerCase().includes('tidak'))
-          ).length;
+          let hadirP = 0;
+          let hadirG = 0;
 
-          const hadirG = todayRecords.filter((a: any) => 
-            teacherUserIds.has(a.user_id) && 
-            (a.status?.toLowerCase().includes('hadir') && !a.status?.toLowerCase().includes('tidak'))
-          ).length;
+          todayRecords.forEach((a: any) => {
+            const isHadir = a.status?.toLowerCase().includes('hadir') && !a.status?.toLowerCase().includes('tidak');
+            if (studentUserIds.has(a.user_id)) {
+              if (isHadir) hadirP++;
+              else absentStudents.push(a.user_id);
+            }
+            if (teacherUserIds.has(a.user_id) && isHadir) hadirG++;
+          });
 
           if (pelajarCount > 0) hadirPelajarPct = Math.min(100, Math.round((hadirP / pelajarCount) * 100));
           if (guruCount > 0) hadirGuruPct = Math.min(100, Math.round((hadirG / guruCount) * 100));
         }
 
-        // 3. Tarik Rekod Penilaian Hafazan untuk Analisis & Graf
-        const { data: evals } = await supabase
-          .from('evaluations')
-          .select('*')
-          .order('created_at', { ascending: false });
+        // 3. Tarik Rekod Penilaian Hafazan untuk Analisis, Red Flags, dan Papan Pendahulu
+        const { data: evals } = await supabase.from('evaluations').select('*').order('created_at', { ascending: false });
 
         let topGrade = 'Tiada Rekod';
-        const gDist: Record<string, number> = {
-          'Mumtaz': 0,
-          'Jayyid Jiddan': 0,
-          'Jayyid': 0,
-          'Maqbul': 0,
-          'Rasib': 0
-        };
+        const gDist: Record<string, number> = { 'Mumtaz': 0, 'Jayyid Jiddan': 0, 'Jayyid': 0, 'Maqbul': 0, 'Rasib': 0 };
+        
+        // Pembolehubah untuk Leaderboard & Red Flags
+        const mumtazCountMap: Record<string, number> = {};
+        const redFlagTempList: any[] = [];
 
         if (evals && evals.length > 0) {
           topGrade = evals[0].gred || 'Tiada Rekod';
@@ -155,13 +164,63 @@ export default function AdminDashboardPage() {
 
           evals.forEach((ev: any) => {
             const g = ev.gred || '';
-            if (g.includes('Mumtaz')) gDist['Mumtaz']++;
+            const studentId = ev.pelajar_id || ev.user_id;
+
+            // Kumpul untuk Carta Gred
+            if (g.includes('Mumtaz')) {
+              gDist['Mumtaz']++;
+              if (studentId) mumtazCountMap[studentId] = (mumtazCountMap[studentId] || 0) + 1;
+            }
             else if (g.includes('Jayyid Jiddan')) gDist['Jayyid Jiddan']++;
             else if (g.includes('Jayyid')) gDist['Jayyid']++;
-            else if (g.includes('Maqbul')) gDist['Maqbul']++;
-            else if (g.includes('Rasib')) gDist['Rasib']++;
+            else if (g.includes('Maqbul')) {
+              gDist['Maqbul']++;
+              // Masukkan dalam senarai pemerhatian jika Maqbul
+              if(studentId && !redFlagTempList.find(r => r.id === studentId)) {
+                redFlagTempList.push({ id: studentId, issue: 'Prestasi menurun (Maqbul)' });
+              }
+            }
+            else if (g.includes('Rasib')) {
+              gDist['Rasib']++;
+              // Masukkan dalam senarai merah (Red Flag)
+              if(studentId && !redFlagTempList.find(r => r.id === studentId)) {
+                redFlagTempList.push({ id: studentId, issue: 'Penilaian Rasib (Gagal)' });
+              }
+            }
           });
           setGradeDistribution(gDist);
+
+          // Jana Papan Pendahulu (Top Students)
+          const topArr = Object.entries(mumtazCountMap)
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 4)
+            .map(arr => {
+              const studentObj = allStudents.find((s: any) => s.id === arr[0]);
+              return {
+                id: arr[0],
+                name: studentObj?.full_name || studentObj?.name || 'Pelajar',
+                pencapaian: `${arr[1]}x Mumtaz Berturut-turut`
+              };
+            });
+          setTopStudents(topArr);
+
+          // Tambah pelajar ponteng ke dalam Red Flag
+          absentStudents.forEach(id => {
+            if(!redFlagTempList.find(r => r.id === id)) {
+              redFlagTempList.push({ id, issue: 'Tidak hadir sesi tasmik hari ini' });
+            }
+          });
+
+          // Lengkapkan maklumat nama & guru untuk Red Flags
+          const finalRedFlags = redFlagTempList.slice(0, 4).map(rf => {
+            const st = allStudents.find((s: any) => s.id === rf.id);
+            return {
+              id: rf.id,
+              name: st?.full_name || st?.name || 'Pelajar',
+              issue: rf.issue,
+            };
+          });
+          setRedFlags(finalRedFlags);
 
           // Kira Aktiviti Sesi Tasmik untuk 7 Hari Terkini
           const dayNames = ['Ahad', 'Isn', 'Sel', 'Rab', 'Kha', 'Jum', 'Sab'];
@@ -189,6 +248,8 @@ export default function AdminDashboardPage() {
 
         setStats({
           pelajar: pelajarCount,
+          lelaki: lelakiCount,
+          perempuan: perempuanCount,
           guru: guruCount,
           waris: warisCount,
           kehadiranPelajar: hadirPelajarPct,
@@ -196,7 +257,7 @@ export default function AdminDashboardPage() {
           purataGred: topGrade
         });
 
-        // 4. Tarik Kelas Sebenar dari Supabase (Tiada LocalStorage)
+        // 4. Tarik Kelas Sebenar dari Supabase
         const { data: classesData } = await supabase.from('classes').select('*');
         if (classesData && classesData.length > 0) {
           const formattedClasses = classesData.map((cls: any) => {
@@ -214,7 +275,7 @@ export default function AdminDashboardPage() {
           setKelasAktif([]);
         }
 
-        // 5. Tarik Log Aktiviti Terkini (Pembersihan JSON & Format Masa AM/PM)
+        // 5. Tarik Log Aktiviti Terkini
         const { data: notifs } = await supabase
           .from('notifications')
           .select('*, profiles!notifications_sender_id_fkey(full_name)')
@@ -224,7 +285,6 @@ export default function AdminDashboardPage() {
         if (notifs && notifs.length > 0) {
           const feed = notifs.map((n: any) => {
             let cleanMessage = n.message || '';
-            // Nyahkod JSON jika butiran disimpan dalam format objek
             if (cleanMessage.trim().startsWith('{')) {
               try {
                 const parsed = JSON.parse(cleanMessage);
@@ -298,51 +358,76 @@ export default function AdminDashboardPage() {
         {/* 4 KAD KPI UTAMA */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '1.25rem' }}>
           
-          <div style={{ background: '#ffffff', padding: '1.5rem', borderRadius: '14px', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', gap: '1rem', boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
-            <div style={{ width: '54px', height: '54px', borderRadius: '12px', background: '#eff6ff', color: '#0062ff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <Users size={28} />
+          {/* KAD 1: PELAJAR AKTIF (Dengan Jantina) */}
+          <div style={{ background: '#ffffff', padding: '1.5rem', borderRadius: '14px', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+              <div style={{ width: '54px', height: '54px', borderRadius: '12px', background: '#eff6ff', color: '#0062ff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <Users size={28} />
+              </div>
+              <div>
+                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Pelajar Aktif</span>
+                <h3 style={{ margin: '0.2rem 0 0 0', fontSize: '1.4rem', fontWeight: 800, color: '#0f172a' }}>
+                  {stats.pelajar} <span style={{ fontSize: '0.8rem', color: '#64748b', fontWeight: 600 }}>Orang</span>
+                </h3>
+              </div>
             </div>
-            <div>
-              <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Jumlah Komuniti</span>
-              <h3 style={{ margin: '0.2rem 0 0 0', fontSize: '1.4rem', fontWeight: 800, color: '#0f172a' }}>
-                {stats.pelajar + stats.guru + stats.waris} <span style={{ fontSize: '0.8rem', color: '#64748b', fontWeight: 600 }}>Akaun</span>
-              </h3>
-            </div>
-          </div>
-
-          <div style={{ background: '#ffffff', padding: '1.5rem', borderRadius: '14px', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', gap: '1rem', boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
-            <div style={{ width: '54px', height: '54px', borderRadius: '12px', background: '#ecfdf5', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <GraduationCap size={28} />
-            </div>
-            <div>
-              <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Tenaga Pengajar</span>
-              <h3 style={{ margin: '0.2rem 0 0 0', fontSize: '1.4rem', fontWeight: 800, color: '#0f172a' }}>
-                {stats.guru} <span style={{ fontSize: '0.8rem', color: '#64748b', fontWeight: 600 }}>Asatizah</span>
-              </h3>
+            <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1px solid #f1f5f9', paddingTop: '0.75rem', marginTop: '1rem', fontSize: '0.75rem', fontWeight: 700, color: '#475569' }}>
+              <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><div style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#3b82f6' }}></div>Lelaki: {stats.lelaki}</span>
+              <span style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><div style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#f43f5e' }}></div>Perempuan: {stats.perempuan}</span>
             </div>
           </div>
 
-          <div style={{ background: '#ffffff', padding: '1.5rem', borderRadius: '14px', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', gap: '1rem', boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
-            <div style={{ width: '54px', height: '54px', borderRadius: '12px', background: '#fef3c7', color: '#d97706', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <UserCheck size={28} />
+          {/* KAD 2: GURU */}
+          <div style={{ background: '#ffffff', padding: '1.5rem', borderRadius: '14px', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+              <div style={{ width: '54px', height: '54px', borderRadius: '12px', background: '#ecfdf5', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <GraduationCap size={28} />
+              </div>
+              <div>
+                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Tenaga Pengajar</span>
+                <h3 style={{ margin: '0.2rem 0 0 0', fontSize: '1.4rem', fontWeight: 800, color: '#0f172a' }}>
+                  {stats.guru} <span style={{ fontSize: '0.8rem', color: '#64748b', fontWeight: 600 }}>Asatizah</span>
+                </h3>
+              </div>
             </div>
-            <div>
-              <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Kehadiran Pelajar</span>
-              <h3 style={{ margin: '0.2rem 0 0 0', fontSize: '1.4rem', fontWeight: 800, color: '#0f172a' }}>
-                {stats.kehadiranPelajar}%
-              </h3>
+            <div style={{ borderTop: '1px solid #f1f5f9', paddingTop: '0.75rem', marginTop: '1rem', fontSize: '0.75rem', fontWeight: 600, color: '#475569' }}>
+              Semua jadual kelas aktif
             </div>
           </div>
 
-          <div style={{ background: '#ffffff', padding: '1.5rem', borderRadius: '14px', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', gap: '1rem', boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
-            <div style={{ width: '54px', height: '54px', borderRadius: '12px', background: '#f5f3ff', color: '#7c3aed', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <Award size={28} />
+          {/* KAD 3: KEHADIRAN */}
+          <div style={{ background: '#ffffff', padding: '1.5rem', borderRadius: '14px', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+              <div style={{ width: '54px', height: '54px', borderRadius: '12px', background: '#fef3c7', color: '#d97706', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <UserCheck size={28} />
+              </div>
+              <div>
+                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Kehadiran Tasmik</span>
+                <h3 style={{ margin: '0.2rem 0 0 0', fontSize: '1.4rem', fontWeight: 800, color: '#0f172a' }}>
+                  {stats.kehadiranPelajar}%
+                </h3>
+              </div>
             </div>
-            <div>
-              <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Prestasi Terkini</span>
-              <h3 style={{ margin: '0.2rem 0 0 0', fontSize: '1.25rem', fontWeight: 800, color: '#7c3aed' }}>
-                {stats.purataGred}
-              </h3>
+            <div style={{ borderTop: '1px solid #f1f5f9', paddingTop: '0.75rem', marginTop: '1rem', fontSize: '0.75rem', fontWeight: 600, color: '#475569' }}>
+              Kehadiran guru: <strong style={{ color: '#059669' }}>{stats.kehadiranGuru}%</strong>
+            </div>
+          </div>
+
+          {/* KAD 4: GRED */}
+          <div style={{ background: '#ffffff', padding: '1.5rem', borderRadius: '14px', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+              <div style={{ width: '54px', height: '54px', borderRadius: '12px', background: '#f5f3ff', color: '#7c3aed', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <Award size={28} />
+              </div>
+              <div>
+                <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Prestasi Semasa</span>
+                <h3 style={{ margin: '0.2rem 0 0 0', fontSize: '1.25rem', fontWeight: 800, color: '#7c3aed' }}>
+                  {stats.purataGred}
+                </h3>
+              </div>
+            </div>
+            <div style={{ borderTop: '1px solid #f1f5f9', paddingTop: '0.75rem', marginTop: '1rem', fontSize: '0.75rem', fontWeight: 600, color: '#475569' }}>
+              Berdasarkan ujian terkini
             </div>
           </div>
 
@@ -440,20 +525,83 @@ export default function AdminDashboardPage() {
               <span style={{ color: '#059669', fontWeight: 700 }}>Aktif Sepanjang Minggu</span>
             </div>
           </div>
+        </div>
+
+        {/* ================= SEKSYEN BARU: PEMANTAUAN (RED FLAG) & LEADERBOARD ================= */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(400px, 1fr))', gap: '1.5rem' }}>
+          
+          {/* PEMANTAUAN BERISIKO (RED FLAG) */}
+          <div style={{ background: '#ffffff', borderRadius: '16px', border: '1px solid #fee2e2', padding: '1.5rem', boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
+            <h3 style={{ margin: '0 0 1.25rem 0', fontSize: '1.05rem', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <AlertTriangle size={18} color="#ef4444" /> Pemantauan Berisiko (Red Flag)
+            </h3>
+            
+            {redFlags.length === 0 ? (
+               <div style={{ padding: '2rem', textAlign: 'center', background: '#f8fafc', borderRadius: '12px' }}>
+                 <CheckCircle2 size={32} color="#10b981" style={{ margin: '0 auto 0.5rem auto' }} />
+                 <p style={{ margin: 0, fontSize: '0.85rem', color: '#475569', fontWeight: 600 }}>Tiada pelajar berisiko. Prestasi maahad memuaskan.</p>
+               </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                {redFlags.map((student, i) => (
+                  <div key={i} style={{ padding: '1rem', background: '#fef2f2', borderRadius: '12px', border: '1px solid #fecaca', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div>
+                      <h4 style={{ margin: 0, fontSize: '0.9rem', fontWeight: 700, color: '#7f1d1d' }}>{student.name}</h4>
+                      <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.75rem', color: '#b91c1c' }}>Isue: {student.issue}</p>
+                    </div>
+                    <button style={{ padding: '0.35rem 0.75rem', background: '#ef4444', color: '#fff', fontSize: '0.75rem', fontWeight: 600, border: 'none', borderRadius: '6px', cursor: 'pointer' }}>
+                      Tindakan
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* PAPAN PENDAHULU (LEADERBOARD) */}
+          <div style={{ background: '#ffffff', borderRadius: '16px', border: '1px solid #e2e8f0', padding: '1.5rem', boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
+            <h3 style={{ margin: '0 0 1.25rem 0', fontSize: '1.05rem', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <Star size={18} color="#f59e0b" /> Papan Pendahulu Cemerlang
+            </h3>
+
+            {topStudents.length === 0 ? (
+               <div style={{ padding: '2rem', textAlign: 'center', background: '#f8fafc', borderRadius: '12px' }}>
+                 <Info size={32} color="#94a3b8" style={{ margin: '0 auto 0.5rem auto' }} />
+                 <p style={{ margin: 0, fontSize: '0.85rem', color: '#475569', fontWeight: 600 }}>Belum ada rekod 'Mumtaz' untuk dipaparkan.</p>
+               </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                {topStudents.map((student, i) => (
+                  <div key={i} style={{ padding: '0.85rem 1rem', background: '#f8fafc', borderRadius: '12px', border: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+                      <div style={{ width: '28px', height: '28px', borderRadius: '50%', background: i === 0 ? '#fef3c7' : '#f1f5f9', color: i === 0 ? '#d97706' : '#64748b', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.75rem', fontWeight: 800 }}>
+                        #{i + 1}
+                      </div>
+                      <div>
+                        <h4 style={{ margin: 0, fontSize: '0.9rem', fontWeight: 700, color: '#0f172a' }}>{student.name}</h4>
+                        <p style={{ margin: '0.1rem 0 0 0', fontSize: '0.75rem', color: '#059669', fontWeight: 600 }}>{student.pencapaian}</p>
+                      </div>
+                    </div>
+                    <ChevronRight size={16} color="#94a3b8" />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
 
         </div>
 
-        {/* GRID BAWAH: 65% KIRI (KELAS AKTIF SUPABASE), 35% KANAN (AKTIVITI TERKINI MURNI) */}
-        <div style={{ display: 'grid', gridTemplateColumns: '2fr 1.1fr', gap: '1.5rem', alignItems: 'start' }}>
+        {/* GRID BAWAH: KELAS AKTIF (KIRI) & AKTIVITI TERKINI (KANAN) */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(400px, 1fr))', gap: '1.5rem', alignItems: 'start' }}>
           
           {/* KOLUM KIRI: KELAS AKTIF DARI SUPABASE */}
           <div style={{ background: '#ffffff', borderRadius: '16px', border: '1px solid #e2e8f0', padding: '1.5rem', boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
               <div>
                 <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  <BookOpen size={18} color="#059669" /> Kelas Tasmik Berdaftar (Pangkalan Data)
+                  <BookOpen size={18} color="#059669" /> Kelas Tasmik Berdaftar
                 </h3>
-                <span style={{ fontSize: '0.75rem', color: '#64748b' }}>Diselaraskan terus daripada jadual kelas</span>
+                <span style={{ fontSize: '0.75rem', color: '#64748b' }}>Diselaraskan dari pangkalan data</span>
               </div>
               <Link href="/admin/kelas" style={{ fontSize: '0.82rem', color: '#0062ff', fontWeight: 700, textDecoration: 'none' }}>Urus Kelas &rarr;</Link>
             </div>
@@ -461,8 +609,7 @@ export default function AdminDashboardPage() {
             {kelasAktif.length === 0 ? (
               <div style={{ padding: '2.5rem', textAlign: 'center', background: '#f8fafc', borderRadius: '12px', border: '1px dashed #cbd5e1' }}>
                 <Info size={36} color="#94a3b8" style={{ margin: '0 auto 0.5rem auto' }} />
-                <p style={{ margin: 0, color: '#475569', fontSize: '0.9rem', fontWeight: 600 }}>Tiada kelas direkodkan dalam pangkalan data.</p>
-                <Link href="/admin/kelas" style={{ display: 'inline-block', marginTop: '0.75rem', fontSize: '0.8rem', color: '#0062ff', fontWeight: 700 }}>+ Tambah Kelas Baharu</Link>
+                <p style={{ margin: 0, color: '#475569', fontSize: '0.9rem', fontWeight: 600 }}>Tiada kelas direkodkan.</p>
               </div>
             ) : (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '1rem' }}>
@@ -482,7 +629,7 @@ export default function AdminDashboardPage() {
             )}
           </div>
 
-          {/* KOLUM KANAN: ALIRAN AKTIVITI MURNI (BEBAS TEKS RAW JSON) */}
+          {/* KOLUM KANAN: ALIRAN AKTIVITI TERKINI */}
           <div style={{ background: '#ffffff', borderRadius: '16px', border: '1px solid #e2e8f0', padding: '1.5rem', boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
             <h3 style={{ margin: '0 0 1.25rem 0', fontSize: '1.1rem', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <Activity size={18} color="#ef4444" /> Aktiviti Terkini
@@ -495,7 +642,6 @@ export default function AdminDashboardPage() {
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '1.1rem', position: 'relative' }}>
-                {/* Garis Menegak Timeline */}
                 <div style={{ position: 'absolute', left: '15px', top: '10px', bottom: '10px', width: '2px', background: '#f1f5f9', zIndex: 0 }}></div>
 
                 {aktivitiSemasa.map((act, index) => (
@@ -523,14 +669,6 @@ export default function AdminDashboardPage() {
         </div>
 
       </div>
-
-      <style jsx global>{`
-        @media (max-width: 1024px) {
-          div[style*="gridTemplateColumns"] {
-            grid-template-columns: 1fr !important;
-          }
-        }
-      `}</style>
     </DashboardAdminLayout>
   );
 }

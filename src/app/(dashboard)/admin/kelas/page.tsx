@@ -8,7 +8,7 @@ import {
   Search, Trash2, Clock, MapPin, Video, 
   Save, X, BookOpen, AlertCircle, UserPlus, 
   Calendar, CalendarCheck, List, Edit, CheckSquare, Loader2,
-  BookMarked, DoorOpen, Timer
+  BookMarked, DoorOpen, Timer, Lock, Eye
 } from 'lucide-react';
 
 // --- STRUKTUR DATA ---
@@ -26,7 +26,19 @@ interface UserItem {
   role: string;
   name: string;
   matrikOrId: string;
-  classId?: string;
+}
+
+interface EnrollmentItem {
+  student_id: string;
+  class_id: string;
+  session_id: string;
+}
+
+interface AcademicSession {
+  id: string;
+  name: string;
+  is_active?: boolean;
+  status?: string;
 }
 
 interface TimetableSlot {
@@ -38,12 +50,18 @@ interface TimetableSlot {
   room: string;
   mode: 'Fizikal' | 'Live' | 'Kendiri' | 'Rehat';
   teacher: string;
+  sessionId?: string;
 }
 
 interface MasterItem {
   id: string;
   name: string;
 }
+
+const isValidUUID = (val: any): boolean => {
+  if (typeof val !== 'string') return false;
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(val);
+};
 
 export default function AdminKelasPage() {
   const [mounted, setMounted] = useState(false);
@@ -54,6 +72,8 @@ export default function AdminKelasPage() {
   // STATE DATA
   const [classes, setClasses] = useState<ClassItem[]>([]);
   const [students, setStudents] = useState<UserItem[]>([]);
+  const [enrollments, setEnrollments] = useState<EnrollmentItem[]>([]);
+  const [academicSessions, setAcademicSessions] = useState<AcademicSession[]>([]);
   const [timetable, setTimetable] = useState<TimetableSlot[]>([]);
   
   // STATE MASTER DATA (GURU, SUBJEK, BILIK, MASA)
@@ -64,7 +84,17 @@ export default function AdminKelasPage() {
   
   const [selectedLevel, setSelectedLevel] = useState<string>('');
   const [selectedClassId, setSelectedClassId] = useState<string>('');
+  const [selectedAcademicSessionId, setSelectedAcademicSessionId] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState('');
+
+  // KUNCI DAN KEBENARAN SESI
+  const selectedSessionData = academicSessions.find(s => s.id === selectedAcademicSessionId);
+  const isActiveSessionSelected = selectedSessionData?.is_active === true;
+  const isUpcomingSessionSelected = !isActiveSessionSelected && selectedSessionData?.status === 'upcoming';
+  const isArchivedSessionSelected = !isActiveSessionSelected && selectedSessionData?.status === 'archived';
+  
+  const canEditSchedule = isActiveSessionSelected || isUpcomingSessionSelected;
+  const canEditClass = isActiveSessionSelected || isUpcomingSessionSelected;
 
   // STATE MODAL KELAS & PELAJAR
   const [showAddClassModal, setShowAddClassModal] = useState(false);
@@ -112,6 +142,51 @@ export default function AdminKelasPage() {
     const fetchKelasData = async () => {
       setIsLoading(true);
       try {
+        // 0. Muat & Segerak Sesi Akademik Pintar
+        const { data: dataSettings } = await supabase.from('settings').select('available_sessions').limit(1).single();
+        const { data: dbSessions } = await supabase.from('academic_sessions').select('*');
+        
+        let currentDbSessions = dbSessions || [];
+        const finalSessionsList: any[] = [];
+
+        if (dataSettings && Array.isArray(dataSettings.available_sessions)) {
+          const activeSettingsSessions = dataSettings.available_sessions;
+
+          const sessionsToDelete = currentDbSessions.filter((dbS: any) => !activeSettingsSessions.includes(dbS.name));
+          if (sessionsToDelete.length > 0) {
+            const idsToDelete = sessionsToDelete.map((s: any) => s.id);
+            await supabase.from('academic_sessions').delete().in('id', idsToDelete);
+            currentDbSessions = currentDbSessions.filter((dbS: any) => activeSettingsSessions.includes(dbS.name));
+          }
+
+          for (const sName of activeSettingsSessions) {
+            const exists = currentDbSessions.find((dbS: any) => dbS.name === sName);
+            if (exists) {
+              finalSessionsList.push(exists);
+            } else {
+              const { data: newSesi } = await supabase.from('academic_sessions')
+                .insert([{ name: sName, is_active: false, status: 'upcoming' }])
+                .select().single();
+              if (newSesi) finalSessionsList.push(newSesi);
+            }
+          }
+        } else {
+          finalSessionsList.push(...currentDbSessions);
+        }
+
+        const sortedSessions = finalSessionsList.sort((a,b) => b.name.localeCompare(a.name));
+        if (sortedSessions.length > 0) {
+          const mappedSessions = sortedSessions.map(s => ({ id: s.id, name: s.name, is_active: s.is_active, status: s.status }));
+          setAcademicSessions(mappedSessions);
+          
+          const activeSession = mappedSessions.find(s => s.is_active === true);
+          if (activeSession) {
+            setSelectedAcademicSessionId(activeSession.id);
+          } else {
+            setSelectedAcademicSessionId(mappedSessions[0].id);
+          }
+        }
+
         // 1. Muat Kelas
         const { data: classData } = await supabase.from('classes').select('*').order('created_at', { ascending: true });
         let loadedClasses: ClassItem[] = [];
@@ -129,19 +204,24 @@ export default function AdminKelasPage() {
           setSelectedClassId(loadedClasses[0].id);
         }
 
-        // 2. Muat Pelajar
-        const { data: studentData } = await supabase.from('profiles').select('id, role, full_name, matrik_or_id, class_id').ilike('role', '%elajar%');
+        // 2. Muat Pendaftaran (class_enrollments)
+        const { data: enrollData } = await supabase.from('class_enrollments').select('student_id, class_id, session_id');
+        if (enrollData) {
+          setEnrollments(enrollData);
+        }
+
+        // 3. Muat Profil Pelajar Induk
+        const { data: studentData } = await supabase.from('profiles').select('id, role, full_name, matrik_or_id').ilike('role', '%elajar%');
         if (studentData) {
           setStudents(studentData.map((s: any) => ({
             id: s.id,
             role: s.role,
             name: s.full_name || 'Tiada Nama',
-            matrikOrId: s.matrik_or_id || '-',
-            classId: s.class_id || ''
+            matrikOrId: s.matrik_or_id || '-'
           })));
         }
 
-        // 3. Muat Jadual Penuh (Penting untuk semakan pertembungan)
+        // 4. Muat Jadual Penuh DENGAN Pemetaan session_id
         const { data: ttData } = await supabase.from('timetable').select('*');
         if (ttData) {
           setTimetable(ttData.map((t: any) => ({
@@ -152,11 +232,12 @@ export default function AdminKelasPage() {
             subject: t.subject,
             room: t.room_name || '-',
             mode: t.mode,
-            teacher: t.teacher_name
+            teacher: t.teacher_name,
+            sessionId: t.session_id
           })));
         }
 
-        // 4. Muat Guru
+        // 5. Muat Guru
         const { data: teacherData } = await supabase.from('profiles').select('id, full_name').ilike('role', '%uru%');
         if (teacherData) {
           const loadedTeachers = teacherData.map((t: any) => ({ id: t.id, name: t.full_name || 'Tanpa Nama' }));
@@ -164,13 +245,19 @@ export default function AdminKelasPage() {
           if (loadedTeachers.length > 0) setNewClass(prev => ({ ...prev, teacher: loadedTeachers[0].name }));
         }
 
-        // 5. Muat Master Data Subjek, Bilik & Masa
+        // 6. Muat Master Data Subjek, Bilik & Masa
         try {
           const { data: subData } = await supabase.from('subjects').select('id, name').order('name', { ascending: true });
-          if (subData) setSubjectsList(subData);
+          if (subData) {
+            setSubjectsList(subData);
+            if (subData.length > 0) setNewSlot(prev => ({ ...prev, subject: subData[0].name }));
+          }
           
           const { data: roomData } = await supabase.from('rooms').select('id, name').order('name', { ascending: true });
-          if (roomData) setRoomsList(roomData);
+          if (roomData) {
+            setRoomsList(roomData);
+            if (roomData.length > 0) setNewSlot(prev => ({ ...prev, room: roomData[0].name }));
+          }
 
           const { data: timeData } = await supabase.from('time_slots').select('id, name').order('created_at', { ascending: true });
           if (timeData && timeData.length > 0) {
@@ -306,13 +393,24 @@ export default function AdminKelasPage() {
     } catch (err: any) { alert(`Gagal memadam slot masa: ${err.message}`); }
   };
 
-
   // --- FUNGSI CIPTA & EDIT KELAS ---
   const handleSaveClass = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newClass.name) return;
+    if (!newClass.name || !canEditClass) return;
     try {
-      const classData = { level: newClass.level || '-', name: newClass.name, teacher_name: newClass.teacher || 'Tiada Guru', session: newClass.session || 'Pagi', capacity: Number(newClass.capacity) || 30 };
+      const teacherObj = teachersList.find(t => t.name === newClass.teacher);
+      const classData: any = { 
+        level: newClass.level || '-', 
+        name: newClass.name, 
+        teacher_name: newClass.teacher || 'Tiada Guru', 
+        session: newClass.session || 'Pagi', 
+        capacity: Number(newClass.capacity) || 30 
+      };
+
+      if (teacherObj?.id && isValidUUID(teacherObj.id)) {
+        classData.teacher_id = teacherObj.id;
+      }
+
       const { data, error } = await supabase.from('classes').insert([classData]).select().single();
       if (error) throw error;
       if (data) {
@@ -329,22 +427,30 @@ export default function AdminKelasPage() {
   };
 
   const handleOpenEditModal = (cls: ClassItem) => {
+    if (!canEditClass) return;
     setEditingClass({ ...cls });
     setShowEditClassModal(true);
   };
 
   const handleUpdateClass = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingClass || !editingClass.name) return;
+    if (!editingClass || !editingClass.name || !canEditClass) return;
     try {
-      const updatePayload = { level: editingClass.level || '-', name: editingClass.name, teacher_name: editingClass.teacher || 'Tiada Guru', session: editingClass.session || 'Pagi', capacity: Number(editingClass.capacity) || 30 };
+      const teacherObj = teachersList.find(t => t.name === editingClass.teacher);
+      const updatePayload: any = { 
+        level: editingClass.level || '-', 
+        name: editingClass.name, 
+        teacher_name: editingClass.teacher || 'Tiada Guru', 
+        session: editingClass.session || 'Pagi', 
+        capacity: Number(editingClass.capacity) || 30 
+      };
+
+      if (teacherObj?.id && isValidUUID(teacherObj.id)) {
+        updatePayload.teacher_id = teacherObj.id;
+      }
+
       const { error } = await supabase.from('classes').update(updatePayload).eq('id', editingClass.id);
       if (error) throw error;
-
-      const teacherObj = teachersList.find(t => t.name === editingClass.teacher);
-      if (teacherObj?.id) {
-        try { await supabase.from('classes').update({ teacher_id: teacherObj.id }).eq('id', editingClass.id); } catch (e) {}
-      }
 
       setClasses(prev => prev.map(c => c.id === editingClass.id ? { ...c, ...updatePayload, teacher: updatePayload.teacher_name } : c));
       setShowEditClassModal(false);
@@ -354,13 +460,15 @@ export default function AdminKelasPage() {
   };
 
   const handleDeleteClass = async (id: string) => {
-    if (confirm('Padam kelas ini? Pelajar di dalamnya akan kehilangan rekod kelas.')) {
+    if (!canEditClass) return;
+    if (confirm('Padam kelas ini? Pelajar di dalamnya akan kehilangan rekod kelas untuk semua sesi.')) {
       try {
         await supabase.from('classes').delete().eq('id', id);
-        await supabase.from('profiles').update({ class_id: null }).eq('class_id', id);
+        await supabase.from('class_enrollments').delete().eq('class_id', id);
+        
         const updated = classes.filter(c => c.id !== id);
         setClasses(updated);
-        setStudents(students.map(s => s.classId === id ? { ...s, classId: '' } : s));
+        setEnrollments(prev => prev.filter(e => e.class_id !== id));
         if (selectedClassId === id && updated.length > 0) {
           setSelectedLevel(updated[0].level || '-');
           setSelectedClassId(updated[0].id);
@@ -369,29 +477,46 @@ export default function AdminKelasPage() {
     }
   };
 
-  // --- FUNGSI URUS PELAJAR ---
+  // --- FUNGSI URUS PELAJAR (MENGIKUT SESI) ---
   const openEnrollModal = (classId: string) => {
+    if (!selectedAcademicSessionId) return;
+    
     setEnrollClassId(classId);
     setEnrollSearch('');
     setEnrollFilter('semua');
-    setSelectedStudents(students.filter(s => s.classId === classId).map(s => s.id));
+    
+    const currentlyEnrolledIds = enrollments
+      .filter(e => e.class_id === classId && (e.session_id === selectedAcademicSessionId || !e.session_id))
+      .map(e => e.student_id);
+    
+    setSelectedStudents(currentlyEnrolledIds);
     setShowEnrollModal(true);
+  };
+
+  const getStudentClassInCurrentSession = (studentId: string) => {
+    const enrollment = enrollments.find(e => e.student_id === studentId && (e.session_id === selectedAcademicSessionId || !e.session_id));
+    return enrollment ? enrollment.class_id : null;
   };
 
   const filteredEnrollStudents = students.filter(s => {
     const matchSearch = s.name.toLowerCase().includes(enrollSearch.toLowerCase()) || s.matrikOrId.toLowerCase().includes(enrollSearch.toLowerCase());
     if (!matchSearch) return false;
-    if (enrollFilter === 'tiada_kelas') return !s.classId;
-    if (enrollFilter === 'kelas_ini') return s.classId === enrollClassId;
+    
+    const currentClass = getStudentClassInCurrentSession(s.id);
+    
+    if (enrollFilter === 'tiada_kelas') return !currentClass;
+    if (enrollFilter === 'kelas_ini') return currentClass === enrollClassId;
     return true;
   });
 
   const toggleStudentEnroll = (studentId: string) => {
+    if (!canEditSchedule) return;
     if (selectedStudents.includes(studentId)) setSelectedStudents(prev => prev.filter(id => id !== studentId));
     else setSelectedStudents(prev => [...prev, studentId]);
   };
 
   const handleSelectAllFiltered = () => {
+    if (!canEditSchedule) return;
     const allFilteredIds = filteredEnrollStudents.map(s => s.id);
     const isAllSelected = allFilteredIds.every(id => selectedStudents.includes(id));
     if (isAllSelected) setSelectedStudents(prev => prev.filter(id => !allFilteredIds.includes(id)));
@@ -399,73 +524,197 @@ export default function AdminKelasPage() {
   };
 
   const saveEnrollment = async () => {
-    const toAdd = selectedStudents;
-    const currentlyEnrolled = students.filter(s => s.classId === enrollClassId).map(s => s.id);
-    const toRemove = currentlyEnrolled.filter(id => !selectedStudents.includes(id));
-
+    if (!canEditSchedule) {
+      alert("Anda tidak mempunyai kebenaran untuk menyimpan dalam mod baca sahaja.");
+      return;
+    }
+    
     try {
-      if (toAdd.length > 0) await supabase.from('profiles').update({ class_id: enrollClassId }).in('id', toAdd);
-      if (toRemove.length > 0) await supabase.from('profiles').update({ class_id: null }).in('id', toRemove);
+      const currentlyEnrolled = enrollments
+        .filter(e => e.class_id === enrollClassId && (e.session_id === selectedAcademicSessionId || !e.session_id))
+        .map(e => e.student_id);
+        
+      const toRemove = currentlyEnrolled.filter(id => !selectedStudents.includes(id));
+      
+      if (toRemove.length > 0) {
+        await supabase
+          .from('class_enrollments')
+          .delete()
+          .eq('class_id', enrollClassId)
+          .eq('session_id', selectedAcademicSessionId)
+          .in('student_id', toRemove);
+      }
 
-      setStudents(students.map(s => {
-        if (toAdd.includes(s.id)) return { ...s, classId: enrollClassId };
-        if (toRemove.includes(s.id)) return { ...s, classId: '' };
-        return s;
+      if (selectedStudents.length > 0) {
+        const { data: classData } = await supabase
+          .from('classes')
+          .select('teacher_id')
+          .eq('id', enrollClassId)
+          .single();
+          
+        const assignedTeacherId = classData?.teacher_id;
+
+        if (!assignedTeacherId) {
+          alert("Ralat: Kelas ini tidak mempunyai Guru Kelas. Sila Edit Kelas dan tetapkan guru terlebih dahulu.");
+          return;
+        }
+
+        await supabase
+          .from('class_enrollments')
+          .delete()
+          .eq('session_id', selectedAcademicSessionId)
+          .in('student_id', selectedStudents);
+          
+        const payload = selectedStudents.map(studentId => ({
+          student_id: studentId,
+          class_id: enrollClassId,
+          session_id: selectedAcademicSessionId,
+          teacher_id: assignedTeacherId,
+          status: 'Aktif'
+        }));
+        
+        const { error: insErr } = await supabase.from('class_enrollments').insert(payload);
+        if (insErr) {
+          alert(`Ralat pangkalan data: ${insErr.message}`);
+          return;
+        }
+
+        try {
+          await supabase.from('profiles').update({ class_id: enrollClassId }).in('id', selectedStudents);
+        } catch (e) {}
+      }
+
+      const updatedEnrollments = enrollments.filter(e => {
+        const isAffectedStudent = selectedStudents.includes(e.student_id) || toRemove.includes(e.student_id);
+        const isCurrentSession = e.session_id === selectedAcademicSessionId || !e.session_id;
+        return !(isAffectedStudent && isCurrentSession);
+      });
+
+      const newRecords = selectedStudents.map(id => ({
+        student_id: id,
+        class_id: enrollClassId,
+        session_id: selectedAcademicSessionId,
+        status: 'Aktif'
       }));
+
+      setEnrollments([...updatedEnrollments, ...newRecords]);
       setShowEnrollModal(false);
-      alert('Senarai pelajar berjaya dikemas kini!');
-    } catch (err: any) { alert(`Gagal menyimpan kemas kini pelajar: ${err.message}`); }
+      alert('Senarai pelajar bagi sesi ini berjaya dikemas kini!');
+
+      supabase.from('class_enrollments').select('*').then(({ data }) => {
+        if (data) setEnrollments(data);
+      });
+
+    } catch (err: any) { 
+      alert(`Gagal menyimpan kemas kini pelajar: ${err.message}`); 
+    }
   };
 
-  const getEnrolledCount = (classId: string) => students.filter(s => s.classId === classId).length;
+  const getEnrolledCount = (classId: string) => {
+    return enrollments.filter(e => e.class_id === classId && (e.session_id === selectedAcademicSessionId || !e.session_id)).length;
+  };
 
-  // --- FUNGSI JADUAL WAKTU (TAMBAH & SUNTING SLOT DENGAN SEMAKAN PERTEMBUNGAN) ---
+  // --- FUNGSI JADUAL WAKTU (TAMBAH & SUNTING SLOT DENGAN SESI AKTIF TEPAT) ---
+  const handleOpenAddSlot = () => {
+    if (!selectedClassId && classes.length > 0) {
+      setSelectedClassId(classes[0].id);
+    }
+    setNewSlot({
+      day: 'Isnin',
+      timeSlot: timeSlotsList.length > 0 ? timeSlotsList[0].name : '',
+      subject: subjectsList.length > 0 ? subjectsList[0].name : '',
+      room: roomsList.length > 0 ? roomsList[0].name : '',
+      mode: 'Fizikal',
+      teacher: teachersList.length > 0 ? teachersList[0].name : ''
+    });
+    setShowAddSlotModal(true);
+  };
+
   const handleSaveSlot = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newSlot.subject || !selectedClassId) {
-      alert("Sila pilih subjek/aktiviti terlebih dahulu.");
+
+    const targetClassId = selectedClassId || (classes.length > 0 ? classes[0].id : '');
+    const targetSessionId = selectedAcademicSessionId;
+    const effectiveDay = newSlot.day || 'Isnin';
+    const effectiveTimeSlot = newSlot.timeSlot || (timeSlotsList.length > 0 ? timeSlotsList[0].name : '');
+    const effectiveSubject = newSlot.subject || (subjectsList.length > 0 ? subjectsList[0].name : '');
+
+    if (!targetClassId) {
+      alert('Sila pastikan kelas telah dipilih terlebih dahulu.');
       return;
     }
 
-    // 1. SEMAK PERTEMBUNGAN GURU (Clash Checking)
+    if (!targetSessionId) {
+      alert('Sila pilih sesi akademik terlebih dahulu.');
+      return;
+    }
+
+    if (!effectiveSubject) {
+      alert('Sila pilih subjek atau aktiviti.');
+      return;
+    }
+
+    if (!effectiveTimeSlot) {
+      alert('Sila pilih slot masa.');
+      return;
+    }
+
+    if (!canEditSchedule) {
+      alert('Jadual bagi sesi ini tidak boleh disunting (mod arkib/baca sahaja).');
+      return;
+    }
+
+    // Semak Pertembungan Guru dalam Sesi Yang Sama
     if (newSlot.teacher && newSlot.teacher !== '-' && newSlot.teacher !== 'Tiada Guru') {
       const isTeacherBusy = timetable.find(t => 
-        t.day === newSlot.day && 
-        t.timeSlot === newSlot.timeSlot && 
+        t.day === effectiveDay && 
+        t.timeSlot === effectiveTimeSlot && 
         t.teacher === newSlot.teacher &&
-        t.classId !== selectedClassId
+        t.classId !== targetClassId &&
+        t.sessionId === targetSessionId
       );
       if (isTeacherBusy) {
         const conflictClass = classes.find(c => c.id === isTeacherBusy.classId)?.name;
-        alert(`❌ Pertembungan Guru: ${newSlot.teacher} telah dijadualkan mengajar kelas ${conflictClass} pada waktu ini.`);
+        alert(`❌ Pertembungan Guru: ${newSlot.teacher} telah dijadualkan mengajar kelas ${conflictClass || 'lain'} pada waktu ini.`);
         return;
       }
     }
 
-    // 2. SEMAK PERTEMBUNGAN BILIK (Clash Checking - Hanya jika mod Fizikal)
+    // Semak Pertembungan Bilik dalam Sesi Yang Sama
     if (newSlot.mode === 'Fizikal' && newSlot.room && newSlot.room !== '-' && newSlot.room !== 'Tiada Bilik') {
       const isRoomTaken = timetable.find(t => 
-        t.day === newSlot.day && 
-        t.timeSlot === newSlot.timeSlot && 
+        t.day === effectiveDay && 
+        t.timeSlot === effectiveTimeSlot && 
         t.room === newSlot.room &&
-        t.classId !== selectedClassId
+        t.classId !== targetClassId &&
+        t.sessionId === targetSessionId
       );
       if (isRoomTaken) {
         const conflictClass = classes.find(c => c.id === isRoomTaken.classId)?.name;
-        alert(`❌ Pertembungan Bilik: ${newSlot.room} sedang digunakan oleh kelas ${conflictClass} pada waktu ini.`);
+        alert(`❌ Pertembungan Bilik: ${newSlot.room} sedang digunakan oleh kelas ${conflictClass || 'lain'} pada waktu ini.`);
         return;
       }
     }
 
     try {
-      const existingSlot = timetable.find(t => t.classId === selectedClassId && t.day === newSlot.day && t.timeSlot === newSlot.timeSlot);
-      if (existingSlot) await supabase.from('timetable').delete().eq('id', existingSlot.id);
+      // Padam slot sedia ada jika bertindih dalam kelas, hari, masa dan sesi yang sama
+      const existingSlot = timetable.find(t => 
+        t.classId === targetClassId && 
+        t.day === effectiveDay && 
+        t.timeSlot === effectiveTimeSlot &&
+        t.sessionId === targetSessionId
+      );
+      if (existingSlot) {
+        await supabase.from('timetable').delete().eq('id', existingSlot.id);
+      }
 
-      const dbSlot = {
-        class_id: selectedClassId,
-        day: newSlot.day || 'Isnin',
-        time_slot: newSlot.timeSlot || timeSlotsList[0]?.name || '',
-        subject: newSlot.subject,
+      // TAMPALAN FIX: Jangan masukkan teacher_id kerana jadual 'timetable' hanya menerima teacher_name
+      const dbSlot: any = {
+        class_id: targetClassId,
+        session_id: targetSessionId,
+        day: effectiveDay,
+        time_slot: effectiveTimeSlot,
+        subject: effectiveSubject,
         room_name: newSlot.room || '-',
         mode: newSlot.mode || 'Fizikal',
         teacher_name: newSlot.teacher || '-'
@@ -483,90 +732,117 @@ export default function AdminKelasPage() {
           subject: data.subject,
           room: data.room_name || '-',
           mode: data.mode as any,
-          teacher: data.teacher_name
+          teacher: data.teacher_name,
+          sessionId: data.session_id || targetSessionId
         };
 
-        const filteredTimetable = timetable.filter(t => !(t.classId === selectedClassId && t.day === newSlot.day && t.timeSlot === newSlot.timeSlot));
+        const filteredTimetable = timetable.filter(t => 
+          !(t.classId === targetClassId && t.day === effectiveDay && t.timeSlot === effectiveTimeSlot && t.sessionId === targetSessionId)
+        );
         setTimetable([...filteredTimetable, slotData]);
         setShowAddSlotModal(false);
       }
-    } catch (err: any) { alert(`Gagal menyimpan slot: ${err.message}`); }
+    } catch (err: any) { 
+      alert(`Gagal menyimpan slot: ${err.message}`); 
+    }
   };
 
   const handleOpenEditSlot = (slot: TimetableSlot) => {
+    if (!canEditSchedule) return;
     setEditingSlot({ ...slot });
     setShowEditSlotModal(true);
   };
 
   const handleUpdateSlot = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingSlot || !editingSlot.subject) return;
+    if (!editingSlot || !editingSlot.subject || !canEditSchedule) return;
 
-    // 1. SEMAK PERTEMBUNGAN GURU (Clash Checking untuk Edit)
+    const targetSessionId = selectedAcademicSessionId;
+
     if (editingSlot.teacher && editingSlot.teacher !== '-' && editingSlot.teacher !== 'Tiada Guru') {
       const isTeacherBusy = timetable.find(t => 
         t.id !== editingSlot.id && 
         t.day === editingSlot.day && 
         t.timeSlot === editingSlot.timeSlot && 
         t.teacher === editingSlot.teacher &&
-        t.classId !== selectedClassId
+        t.classId !== selectedClassId &&
+        t.sessionId === targetSessionId
       );
       if (isTeacherBusy) {
         const conflictClass = classes.find(c => c.id === isTeacherBusy.classId)?.name;
-        alert(`❌ Pertembungan Guru: ${editingSlot.teacher} telah dijadualkan mengajar kelas ${conflictClass} pada waktu ini.`);
+        alert(`❌ Pertembungan Guru: ${editingSlot.teacher} telah dijadualkan mengajar kelas ${conflictClass || 'lain'} pada waktu ini.`);
         return;
       }
     }
 
-    // 2. SEMAK PERTEMBUNGAN BILIK (Clash Checking untuk Edit - Hanya mod Fizikal)
     if (editingSlot.mode === 'Fizikal' && editingSlot.room && editingSlot.room !== '-' && editingSlot.room !== 'Tiada Bilik') {
       const isRoomTaken = timetable.find(t => 
         t.id !== editingSlot.id && 
         t.day === editingSlot.day && 
         t.timeSlot === editingSlot.timeSlot && 
         t.room === editingSlot.room &&
-        t.classId !== selectedClassId
+        t.classId !== selectedClassId &&
+        t.sessionId === targetSessionId
       );
       if (isRoomTaken) {
         const conflictClass = classes.find(c => c.id === isRoomTaken.classId)?.name;
-        alert(`❌ Pertembungan Bilik: ${editingSlot.room} sedang digunakan oleh kelas ${conflictClass} pada waktu ini.`);
+        alert(`❌ Pertembungan Bilik: ${editingSlot.room} sedang digunakan oleh kelas ${conflictClass || 'lain'} pada waktu ini.`);
         return;
       }
     }
 
     try {
-      const updatePayload = {
+      // TAMPALAN FIX: Jangan masukkan teacher_id
+      const updatePayload: any = {
         subject: editingSlot.subject,
         room_name: editingSlot.room || '-',
         mode: editingSlot.mode,
-        teacher_name: editingSlot.teacher || '-'
+        teacher_name: editingSlot.teacher || '-',
+        session_id: targetSessionId
       };
 
       const { error } = await supabase.from('timetable').update(updatePayload).eq('id', editingSlot.id);
       if (error) throw error;
 
       setTimetable(prev => prev.map(t => 
-        t.id === editingSlot.id ? { ...t, ...updatePayload, room: updatePayload.room_name, teacher: updatePayload.teacher_name } : t
+        t.id === editingSlot.id ? { 
+          ...t, 
+          ...updatePayload, 
+          room: updatePayload.room_name, 
+          teacher: updatePayload.teacher_name,
+          sessionId: targetSessionId
+        } : t
       ));
 
       setShowEditSlotModal(false);
       setEditingSlot(null);
-    } catch (err: any) { alert(`Gagal menyunting slot: ${err.message}`); }
+    } catch (err: any) { 
+      alert(`Gagal menyunting slot: ${err.message}`); 
+    }
   };
 
   const handleDeleteSlot = async (id: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
+    if (!canEditSchedule) return;
     if (confirm('Padam slot jadual waktu ini?')) {
       try {
         await supabase.from('timetable').delete().eq('id', id);
         setTimetable(timetable.filter(t => t.id !== id));
         if (showEditSlotModal) setShowEditSlotModal(false);
-      } catch (err: any) { alert(`Gagal memadam slot: ${err.message}`); }
+      } catch (err: any) { 
+        alert(`Gagal memadam slot: ${err.message}`); 
+      }
     }
   };
 
+  // TAMPALAN FIX: HANYA paparkan slot yang berpadanan dengan Sesi Akademik yang sedang dipilih
   const getSlot = (day: string, time: string) => {
-    return timetable.find(t => t.classId === selectedClassId && t.day === day && t.timeSlot === time);
+    return timetable.find(t => 
+      t.classId === selectedClassId && 
+      t.day === day && 
+      t.timeSlot === time && 
+      t.sessionId === selectedAcademicSessionId
+    );
   };
 
   if (!mounted) return <div style={{ minHeight: '100vh', backgroundColor: '#f8fafc' }}></div>;
@@ -585,6 +861,22 @@ export default function AdminKelasPage() {
     <DashboardAdminLayout>
       <div style={{ display: 'flex', flexDirection: 'column', gap: '1.75rem', maxWidth: '1200px', margin: '0 auto', paddingBottom: '3rem' }}>
         
+        {/* WARNING JIKA ARKIB SAHAJA */}
+        {isArchivedSessionSelected && (
+          <div style={{ background: '#fef2f2', border: '1px solid #fecaca', padding: '1rem', borderRadius: '12px', color: '#991b1b', display: 'flex', alignItems: 'center', gap: '0.75rem', fontWeight: 600 }}>
+            <Lock size={20} color="#dc2626" />
+            <span>Anda sedang melihat <strong>Arkib Sesi Terdahulu</strong>. Segala data ditapis sebagai mod Baca Sahaja (Read-Only).</span>
+          </div>
+        )}
+
+        {/* INFO JIKA SESI AKAN DATANG */}
+        {isUpcomingSessionSelected && (
+          <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', padding: '1rem', borderRadius: '12px', color: '#1e40af', display: 'flex', alignItems: 'center', gap: '0.75rem', fontWeight: 600 }}>
+            <Calendar size={20} color="#2563eb" />
+            <span>Ini adalah ruang <strong>Persediaan Sesi Akan Datang</strong>. Anda dibenarkan menetapkan jadual awal, tetapi pengurusan profil kelas disekat.</span>
+          </div>
+        )}
+
         {/* HEADER */}
         <div style={{ background: '#ffffff', padding: '1.5rem 2rem', borderRadius: '16px', border: '1px solid #eef2f6', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
           <div>
@@ -611,25 +903,42 @@ export default function AdminKelasPage() {
           </div>
         </div>
 
-        {/* ==============================================================
-            TAB 1: SENARAI KELAS & ENROLMEN
-        ============================================================== */}
+        {/* TAB 1: SENARAI KELAS & ENROLMEN */}
         {activeTab === 'kelas' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '1rem' }}>
-              <div style={{ position: 'relative', width: '100%', maxWidth: '350px' }}>
-                <Search size={18} color="#94a3b8" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)' }} />
-                <input 
-                  type="text" 
-                  placeholder="Cari kelas..." 
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  style={{ width: '100%', padding: '0.65rem 1rem 0.65rem 2.5rem', borderRadius: '10px', border: '1px solid #cbd5e1', fontSize: '0.9rem', outline: 'none' }}
-                />
+              <div style={{ display: 'flex', gap: '1rem', flex: 1, minWidth: '300px' }}>
+                <div style={{ position: 'relative', flex: 1, maxWidth: '350px' }}>
+                  <Search size={18} color="#94a3b8" style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)' }} />
+                  <input 
+                    type="text" 
+                    placeholder="Cari kelas..." 
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    style={{ width: '100%', padding: '0.65rem 1rem 0.65rem 2.5rem', borderRadius: '10px', border: '1px solid #cbd5e1', fontSize: '0.9rem', outline: 'none' }}
+                  />
+                </div>
+                
+                {/* PENAPIS SESI AKADEMIK */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', background: isActiveSessionSelected ? '#fff' : isUpcomingSessionSelected ? '#eff6ff' : '#fef2f2', border: `1px solid ${isActiveSessionSelected ? '#cbd5e1' : isUpcomingSessionSelected ? '#bfdbfe' : '#fecaca'}`, padding: '0.35rem 0.8rem', borderRadius: '10px' }}>
+                  <CalendarDays size={16} color={isActiveSessionSelected ? "#64748b" : isUpcomingSessionSelected ? "#2563eb" : "#dc2626"} />
+                  <select 
+                    value={selectedAcademicSessionId}
+                    onChange={(e) => setSelectedAcademicSessionId(e.target.value)}
+                    style={{ border: 'none', outline: 'none', background: 'transparent', fontSize: '0.9rem', fontWeight: 600, color: isActiveSessionSelected ? '#0f172a' : isUpcomingSessionSelected ? '#1e40af' : '#dc2626', cursor: 'pointer' }}
+                  >
+                    {academicSessions.length === 0 && <option value="">Sesi Belum Dicipta</option>}
+                    {academicSessions.map(session => (
+                      <option key={session.id} value={session.id}>{session.name} {session.is_active ? '(Aktif)' : ''}</option>
+                    ))}
+                  </select>
+                </div>
               </div>
+
               <button 
                 onClick={() => setShowAddClassModal(true)}
-                style={{ background: '#0062ff', color: '#fff', border: 'none', padding: '0.65rem 1.25rem', borderRadius: '10px', fontSize: '0.9rem', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem', boxShadow: '0 4px 6px rgba(0, 98, 255, 0.2)' }}
+                disabled={!canEditClass}
+                style={{ background: canEditClass ? '#0062ff' : '#94a3b8', color: '#fff', border: 'none', padding: '0.65rem 1.25rem', borderRadius: '10px', fontSize: '0.9rem', fontWeight: 700, cursor: canEditClass ? 'pointer' : 'not-allowed', display: 'flex', alignItems: 'center', gap: '0.5rem', opacity: canEditClass ? 1 : 0.6 }}
               >
                 <Plus size={18} /> Cipta Kelas Baharu
               </button>
@@ -670,14 +979,15 @@ export default function AdminKelasPage() {
                         </div>
                       </div>
 
-                      {/* BUTANG TINDAKAN KELAS */}
                       <div style={{ padding: '1rem 1.25rem', background: '#f8fafc', borderTop: '1px solid #f1f5f9', display: 'flex', gap: '0.5rem' }}>
                         <button 
                           onClick={() => openEnrollModal(cls.id)}
-                          style={{ flex: 1, background: '#0062ff', border: 'none', color: '#fff', padding: '0.55rem', borderRadius: '8px', fontSize: '0.8rem', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+                          style={{ flex: 1, background: isActiveSessionSelected ? '#0062ff' : '#cbd5e1', border: 'none', color: isActiveSessionSelected ? '#fff' : '#334155', padding: '0.55rem', borderRadius: '8px', fontSize: '0.8rem', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
                         >
-                          <UserPlus size={15} /> Urus Pelajar
+                          {isActiveSessionSelected ? <UserPlus size={15} /> : <Eye size={15} />} 
+                          {isActiveSessionSelected ? 'Urus Pelajar' : 'Lihat Pelajar'}
                         </button>
+
                         <button 
                           onClick={() => { setActiveTab('jadual'); setSelectedClassId(cls.id); setSelectedLevel(cls.level || '-'); }}
                           style={{ flex: 1, background: '#fff', border: '1px solid #cbd5e1', color: '#0f172a', padding: '0.55rem', borderRadius: '8px', fontSize: '0.8rem', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
@@ -685,21 +995,24 @@ export default function AdminKelasPage() {
                           <CalendarDays size={15} /> Jadual
                         </button>
                         
-                        <button 
-                          onClick={() => handleOpenEditModal(cls)}
-                          style={{ background: '#eff6ff', border: '1px solid #bfdbfe', color: '#0062ff', padding: '0.55rem 0.8rem', borderRadius: '8px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                          title="Edit Maklumat Kelas & Guru"
-                        >
-                          <Edit size={16} />
-                        </button>
-
-                        <button 
-                          onClick={() => handleDeleteClass(cls.id)}
-                          style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#dc2626', padding: '0.55rem 0.8rem', borderRadius: '8px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-                          title="Padam Kelas"
-                        >
-                          <Trash2 size={16} />
-                        </button>
+                        {canEditClass && (
+                          <>
+                            <button 
+                              onClick={() => handleOpenEditModal(cls)}
+                              style={{ background: '#eff6ff', border: '1px solid #bfdbfe', color: '#0062ff', padding: '0.55rem 0.8rem', borderRadius: '8px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                              title="Edit Maklumat Kelas"
+                            >
+                              <Edit size={16} />
+                            </button>
+                            <button 
+                              onClick={() => handleDeleteClass(cls.id)}
+                              style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#dc2626', padding: '0.55rem 0.8rem', borderRadius: '8px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                              title="Padam Kelas"
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          </>
+                        )}
                       </div>
                     </div>
                   );
@@ -709,9 +1022,7 @@ export default function AdminKelasPage() {
           </div>
         )}
 
-        {/* ==============================================================
-            TAB 2: JADUAL WAKTU (MINGGUAN / BULANAN / TAHUNAN)
-        ============================================================== */}
+        {/* TAB 2: JADUAL WAKTU */}
         {activeTab === 'jadual' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
             
@@ -723,12 +1034,13 @@ export default function AdminKelasPage() {
                     value={selectedLevel}
                     onChange={(e) => {
                       setSelectedLevel(e.target.value);
-                      const firstClass = classes.find(c => (c.level || '-') === e.target.value);
+                      const firstClass = e.target.value === 'Semua' ? classes[0] : classes.find(c => (c.level || '-') === e.target.value);
                       if (firstClass) setSelectedClassId(firstClass.id);
                       else setSelectedClassId('');
                     }}
                     style={{ padding: '0.5rem 1rem', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.9rem', fontWeight: 700, color: '#0f172a', outline: 'none', cursor: 'pointer' }}
                   >
+                    <option value="Semua">Semua Peringkat</option>
                     {Array.from(new Set(classes.map(c => c.level || '-'))).map(lvl => (
                       <option key={lvl} value={lvl}>{lvl}</option>
                     ))}
@@ -743,42 +1055,44 @@ export default function AdminKelasPage() {
                     onChange={(e) => setSelectedClassId(e.target.value)}
                     style={{ padding: '0.5rem 1rem', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.9rem', fontWeight: 700, color: '#0f172a', outline: 'none', cursor: 'pointer', minWidth: '180px' }}
                   >
-                    {classes.filter(c => (c.level || '-') === selectedLevel).length === 0 && <option value="">Tiada Kelas Tersedia</option>}
-                    {classes.filter(c => (c.level || '-') === selectedLevel).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    {classes.filter(c => selectedLevel === 'Semua' || (c.level || '-') === selectedLevel).length === 0 && <option value="">Tiada Kelas Tersedia</option>}
+                    {classes.filter(c => selectedLevel === 'Semua' || (c.level || '-') === selectedLevel).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </select>
                 </div>
               </div>
 
               {/* BUTANG MASTER DATA JADUAL */}
-              <div style={{ display: 'flex', background: '#f1f5f9', padding: '0.3rem', borderRadius: '8px', gap: '0.5rem', flexWrap: 'wrap' }}>
-                <button onClick={() => setShowTimeSlotModal(true)} style={{ padding: '0.4rem 0.8rem', border: 'none', background: '#fef9c3', color: '#854d0e', fontSize: '0.8rem', fontWeight: 700, borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                  <Timer size={14}/> Urus Masa
-                </button>
-                <button onClick={() => setShowSubjectModal(true)} style={{ padding: '0.4rem 0.8rem', border: 'none', background: '#e0e7ff', color: '#4338ca', fontSize: '0.8rem', fontWeight: 700, borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                  <BookMarked size={14}/> Urus Subjek
-                </button>
-                <button onClick={() => setShowRoomModal(true)} style={{ padding: '0.4rem 0.8rem', border: 'none', background: '#dcfce7', color: '#15803d', fontSize: '0.8rem', fontWeight: 700, borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                  <DoorOpen size={14}/> Urus Bilik
-                </button>
-              </div>
+              {canEditSchedule && (
+                <div style={{ display: 'flex', background: '#f1f5f9', padding: '0.3rem', borderRadius: '8px', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <button onClick={() => setShowTimeSlotModal(true)} style={{ padding: '0.4rem 0.8rem', border: 'none', background: '#fef9c3', color: '#854d0e', fontSize: '0.8rem', fontWeight: 700, borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                    <Timer size={14}/> Urus Masa
+                  </button>
+                  <button onClick={() => setShowSubjectModal(true)} style={{ padding: '0.4rem 0.8rem', border: 'none', background: '#e0e7ff', color: '#4338ca', fontSize: '0.8rem', fontWeight: 700, borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                    <BookMarked size={14}/> Urus Subjek
+                  </button>
+                  <button onClick={() => setShowRoomModal(true)} style={{ padding: '0.4rem 0.8rem', border: 'none', background: '#dcfce7', color: '#15803d', fontSize: '0.8rem', fontWeight: 700, borderRadius: '6px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                    <DoorOpen size={14}/> Urus Bilik
+                  </button>
+                </div>
+              )}
             </div>
 
             {jadualView === 'mingguan' && (
               <div style={{ background: '#fff', borderRadius: '16px', border: '1px solid #eef2f6', overflow: 'hidden' }}>
                 <div style={{ padding: '1.25rem', borderBottom: '1px solid #eef2f6', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f8fafc' }}>
                   <h3 style={{ margin: 0, fontSize: '1.1rem', color: '#0f172a', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                    <CalendarDays size={18} color="#0062ff"/> Jadual Waktu Induk
+                    <CalendarDays size={18} color="#0062ff"/> Jadual Waktu Induk {classes.find(c => c.id === selectedClassId) ? `(${classes.find(c => c.id === selectedClassId)?.name})` : ''}
                   </h3>
                   <button 
-                    disabled={classes.length === 0}
-                    onClick={() => setShowAddSlotModal(true)}
-                    style={{ background: '#0062ff', color: '#fff', border: 'none', padding: '0.5rem 1rem', borderRadius: '8px', fontSize: '0.85rem', fontWeight: 700, cursor: classes.length === 0 ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem' }}
+                    disabled={classes.length === 0 || !canEditSchedule}
+                    onClick={handleOpenAddSlot}
+                    style={{ background: canEditSchedule ? '#0062ff' : '#94a3b8', color: '#fff', border: 'none', padding: '0.5rem 1rem', borderRadius: '8px', fontSize: '0.85rem', fontWeight: 700, cursor: (classes.length === 0 || !canEditSchedule) ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', gap: '0.5rem' }}
                   >
-                    <Plus size={16} /> Tambah Slot
+                    {canEditSchedule ? <Plus size={16} /> : <Lock size={16} />} Tambah Slot
                   </button>
                 </div>
 
-                <div style={{ overflowX: 'auto' }}>
+                <div style={{ overflowX: 'auto', opacity: canEditSchedule ? 1 : 0.8 }}>
                   <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'center', minWidth: '800px' }}>
                     <thead>
                       <tr style={{ background: '#0f172a', color: '#fff' }}>
@@ -798,7 +1112,7 @@ export default function AdminKelasPage() {
                               <td key={`${day}-${time.id}`} style={{ padding: '0.5rem', borderRight: '1px solid #e2e8f0', verticalAlign: 'top', height: '110px' }}>
                                 {slot ? (
                                   <div 
-                                    onClick={() => handleOpenEditSlot(slot)}
+                                    onClick={() => canEditSchedule && handleOpenEditSlot(slot)}
                                     style={{ 
                                       background: slot.mode === 'Rehat' ? '#f1f5f9' : slot.mode === 'Live' ? '#eff6ff' : '#ecfdf5', 
                                       border: `1px solid ${slot.mode === 'Rehat' ? '#cbd5e1' : slot.mode === 'Live' ? '#bfdbfe' : '#a7f3d0'}`, 
@@ -809,12 +1123,11 @@ export default function AdminKelasPage() {
                                       flexDirection: 'column', 
                                       justifyContent: 'center', 
                                       position: 'relative',
-                                      cursor: 'pointer',
+                                      cursor: canEditSchedule ? 'pointer' : 'default',
                                       transition: 'transform 0.1s'
                                     }}
-                                    onMouseOver={(e) => e.currentTarget.style.transform = 'scale(1.02)'}
-                                    onMouseOut={(e) => e.currentTarget.style.transform = 'scale(1)'}
-                                    title="Klik untuk Edit Slot"
+                                    onMouseOver={(e) => canEditSchedule && (e.currentTarget.style.transform = 'scale(1.02)')}
+                                    onMouseOut={(e) => canEditSchedule && (e.currentTarget.style.transform = 'scale(1)')}
                                   >
                                     {slot.mode !== 'Rehat' && (
                                       <span style={{ position: 'absolute', top: '5px', right: '5px', fontSize: '0.65rem', background: slot.mode === 'Live' ? '#dbeafe' : '#dcfce7', color: slot.mode === 'Live' ? '#1e40af' : '#166534', padding: '2px 6px', borderRadius: '4px', fontWeight: 700 }}>{slot.mode}</span>
@@ -829,7 +1142,10 @@ export default function AdminKelasPage() {
                                         </p>
                                       </div>
                                     )}
-                                    <button onClick={(e) => handleDeleteSlot(slot.id, e)} style={{ position: 'absolute', bottom: '5px', right: '5px', background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer', opacity: 0.7 }} title="Padam Slot"><Trash2 size={12}/></button>
+                                    
+                                    {canEditSchedule && (
+                                      <button onClick={(e) => handleDeleteSlot(slot.id, e as any)} style={{ position: 'absolute', bottom: '5px', right: '5px', background: 'none', border: 'none', color: '#dc2626', cursor: 'pointer', opacity: 0.7 }} title="Padam Slot"><Trash2 size={12}/></button>
+                                    )}
                                   </div>
                                 ) : (
                                   <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#cbd5e1', fontSize: '0.75rem', border: '1px dashed #e2e8f0', borderRadius: '8px' }}>Kosong</div>
@@ -857,9 +1173,7 @@ export default function AdminKelasPage() {
 
       </div>
 
-      {/* ==============================================================
-          MODAL: URUS MASTER DATA (SLOT MASA)
-      ============================================================== */}
+      {/* MODAL: URUS MASTER DATA (SLOT MASA) */}
       {showTimeSlotModal && (
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, backdropFilter: 'blur(4px)', padding: '1.25rem' }}>
           <div style={{ backgroundColor: '#ffffff', borderRadius: '16px', width: '100%', maxWidth: '420px', overflow: 'hidden', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)' }}>
@@ -913,9 +1227,7 @@ export default function AdminKelasPage() {
         </div>
       )}
 
-      {/* ==============================================================
-          MODAL: URUS MASTER DATA (SUBJEK)
-      ============================================================== */}
+      {/* MODAL: URUS MASTER DATA (SUBJEK) */}
       {showSubjectModal && (
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, backdropFilter: 'blur(4px)', padding: '1.25rem' }}>
           <div style={{ backgroundColor: '#ffffff', borderRadius: '16px', width: '100%', maxWidth: '400px', overflow: 'hidden', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)' }}>
@@ -969,9 +1281,7 @@ export default function AdminKelasPage() {
         </div>
       )}
 
-      {/* ==============================================================
-          MODAL: URUS MASTER DATA (BILIK/KELAS)
-      ============================================================== */}
+      {/* MODAL: URUS MASTER DATA (BILIK/KELAS) */}
       {showRoomModal && (
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, backdropFilter: 'blur(4px)', padding: '1.25rem' }}>
           <div style={{ backgroundColor: '#ffffff', borderRadius: '16px', width: '100%', maxWidth: '400px', overflow: 'hidden', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)' }}>
@@ -1025,9 +1335,7 @@ export default function AdminKelasPage() {
         </div>
       )}
 
-      {/* ==============================================================
-          MODAL: CIPTA KELAS BAHARU
-      ============================================================== */}
+      {/* MODAL: CIPTA KELAS BAHARU */}
       {showAddClassModal && (
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, backdropFilter: 'blur(4px)', padding: '1.25rem' }}>
           <div style={{ backgroundColor: '#ffffff', borderRadius: '16px', width: '100%', maxWidth: '550px', overflow: 'hidden', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)' }}>
@@ -1074,22 +1382,20 @@ export default function AdminKelasPage() {
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1rem' }}>
                 <button type="button" onClick={() => setShowAddClassModal(false)} style={{ padding: '0.6rem 1.25rem', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.85rem', fontWeight: 600, cursor: 'pointer' }}>Batal</button>
-                <button type="submit" style={{ padding: '0.6rem 1.25rem', borderRadius: '8px', border: 'none', background: '#0062ff', color: '#fff', fontSize: '0.85rem', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem' }}><Save size={15} /> Simpan Kelas</button>
+                <button type="submit" style={{ padding: '0.6rem 1.25rem', borderRadius: '8px', border: 'none', background: '#0062ff', color: '#fff', fontSize: '0.85rem', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem' }}><Save size={15}/> Simpan Kelas</button>
               </div>
             </form>
           </div>
         </div>
       )}
 
-      {/* ==============================================================
-          MODAL: KEMASKINI / EDIT KELAS & GURU
-      ============================================================== */}
+      {/* MODAL: KEMASKINI / EDIT KELAS */}
       {showEditClassModal && editingClass && (
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, backdropFilter: 'blur(4px)', padding: '1.25rem' }}>
           <div style={{ backgroundColor: '#ffffff', borderRadius: '16px', width: '100%', maxWidth: '550px', overflow: 'hidden', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)' }}>
             <div style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <h3 style={{ margin: 0, fontSize: '1.1rem', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <Edit size={18} color="#0062ff" /> Kemaskini Kelas & Guru
+                <Edit size={18} color="#0062ff" /> Kemaskini Kelas
               </h3>
               <button type="button" onClick={() => setShowEditClassModal(false)} style={{ background: '#f1f5f9', border: 'none', color: '#64748b', cursor: 'pointer', padding: '0.4rem', borderRadius: '50%' }}>
                 <X size={18} />
@@ -1152,16 +1458,14 @@ export default function AdminKelasPage() {
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1rem' }}>
                 <button type="button" onClick={() => setShowEditClassModal(false)} style={{ padding: '0.6rem 1.25rem', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.85rem', fontWeight: 600, cursor: 'pointer' }}>Batal</button>
-                <button type="submit" style={{ padding: '0.6rem 1.25rem', borderRadius: '8px', border: 'none', background: '#0062ff', color: '#fff', fontSize: '0.85rem', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem' }}><Save size={15} /> Simpan Kemaskini</button>
+                <button type="submit" style={{ padding: '0.6rem 1.25rem', borderRadius: '8px', border: 'none', background: '#0062ff', color: '#fff', fontSize: '0.85rem', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem' }}><Save size={15}/> Simpan Kemaskini</button>
               </div>
             </form>
           </div>
         </div>
       )}
 
-      {/* ==============================================================
-          MODAL: URUS PELAJAR (ENROLLMENT BULK ACTION) - LIST VIEW
-      ============================================================== */}
+      {/* MODAL: URUS PELAJAR (ENROLLMENT BULK ACTION) */}
       {showEnrollModal && (
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, backdropFilter: 'blur(4px)', padding: '1.25rem' }}>
           <div style={{ backgroundColor: '#ffffff', borderRadius: '16px', width: '100%', maxWidth: '850px', overflow: 'hidden', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)', display: 'flex', flexDirection: 'column', maxHeight: '90vh' }}>
@@ -1169,10 +1473,12 @@ export default function AdminKelasPage() {
             <div style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid #f1f5f9', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
                 <h3 style={{ margin: 0, fontSize: '1.2rem', fontWeight: 800, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  <UserPlus size={20} color="#059669" /> Daftar Pelajar ke Kelas
+                  {isActiveSessionSelected ? <UserPlus size={20} color="#059669" /> : <Eye size={20} color="#64748b" />} 
+                  {isActiveSessionSelected ? 'Daftar Pelajar ke Kelas' : 'Senarai Pelajar Kelas (Baca Sahaja)'}
                 </h3>
                 <p style={{ margin: '0.2rem 0 0 0', fontSize: '0.8rem', color: '#64748b' }}>
-                  Pilih pelajar untuk dimasukkan ke kelas: <strong style={{ color: '#0f172a' }}>{classes.find(c => c.id === enrollClassId)?.name}</strong>
+                  Sesi: <strong style={{ color: '#0f172a' }}>{academicSessions.find(s => s.id === selectedAcademicSessionId)?.name}</strong> • 
+                  Kelas: <strong style={{ color: '#0f172a' }}>{classes.find(c => c.id === enrollClassId)?.name}</strong>
                 </p>
               </div>
               <button type="button" onClick={() => setShowEnrollModal(false)} style={{ background: '#f1f5f9', border: 'none', color: '#64748b', cursor: 'pointer', padding: '0.5rem', borderRadius: '50%' }}>
@@ -1183,7 +1489,7 @@ export default function AdminKelasPage() {
             <div style={{ padding: '1rem 1.5rem', background: '#f8fafc', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem', flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', gap: '0.5rem' }}>
                 <button onClick={() => setEnrollFilter('semua')} style={{ background: enrollFilter === 'semua' ? '#0f172a' : '#fff', color: enrollFilter === 'semua' ? '#fff' : '#475569', border: enrollFilter === 'semua' ? 'none' : '1px solid #cbd5e1', padding: '0.4rem 1rem', borderRadius: '6px', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}>Semua Pelajar</button>
-                <button onClick={() => setEnrollFilter('tiada_kelas')} style={{ background: enrollFilter === 'tiada_kelas' ? '#0f172a' : '#fff', color: enrollFilter === 'tiada_kelas' ? '#fff' : '#475569', border: enrollFilter === 'tiada_kelas' ? 'none' : '1px solid #cbd5e1', padding: '0.4rem 1rem', borderRadius: '6px', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}>Tiada Kelas</button>
+                <button onClick={() => setEnrollFilter('tiada_kelas')} style={{ background: enrollFilter === 'tiada_kelas' ? '#0f172a' : '#fff', color: enrollFilter === 'tiada_kelas' ? '#fff' : '#475569', border: enrollFilter === 'tiada_kelas' ? 'none' : '1px solid #cbd5e1', padding: '0.4rem 1rem', borderRadius: '6px', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}>Tiada Kelas Sesi Ini</button>
                 <button onClick={() => setEnrollFilter('kelas_ini')} style={{ background: enrollFilter === 'kelas_ini' ? '#0f172a' : '#fff', color: enrollFilter === 'kelas_ini' ? '#fff' : '#475569', border: enrollFilter === 'kelas_ini' ? 'none' : '1px solid #cbd5e1', padding: '0.4rem 1rem', borderRadius: '6px', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer' }}>Dalam Kelas Ini</button>
               </div>
               
@@ -1202,13 +1508,15 @@ export default function AdminKelasPage() {
             <div style={{ padding: '0', overflowY: 'auto', flex: 1, backgroundColor: '#ffffff' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '1rem 1.5rem', background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
                 <span style={{ fontSize: '0.85rem', color: '#64748b', fontWeight: 600 }}>Menunjukkan {filteredEnrollStudents.length} pelajar hasil tapisan</span>
-                <button 
-                  type="button" 
-                  onClick={handleSelectAllFiltered}
-                  style={{ background: 'transparent', border: '1px solid #059669', color: '#059669', padding: '0.4rem 0.8rem', borderRadius: '6px', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
-                >
-                  <CheckSquare size={14}/> Tandakan Semua (Hasil Tapisan)
-                </button>
+                {isActiveSessionSelected && (
+                  <button 
+                    type="button" 
+                    onClick={handleSelectAllFiltered}
+                    style={{ background: 'transparent', border: '1px solid #059669', color: '#059669', padding: '0.4rem 0.8rem', borderRadius: '6px', fontSize: '0.75rem', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
+                  >
+                    <CheckSquare size={14}/> Tandakan Semua
+                  </button>
+                )}
               </div>
 
               {filteredEnrollStudents.length === 0 ? (
@@ -1216,50 +1524,58 @@ export default function AdminKelasPage() {
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column' }}>
                   <div style={{ display: 'flex', padding: '0.75rem 1.5rem', background: '#f1f5f9', fontWeight: 700, fontSize: '0.8rem', color: '#475569', borderBottom: '2px solid #e2e8f0' }}>
-                     <div style={{ width: '40px' }}></div>
+                     {isActiveSessionSelected && <div style={{ width: '40px' }}></div>}
                      <div style={{ width: '50px' }}>No.</div>
                      <div style={{ flex: 2 }}>Nama Pelajar</div>
                      <div style={{ flex: 1 }}>No. Matrik</div>
                      <div style={{ flex: 1 }}>Status Kelas Semasa</div>
                   </div>
                   
-                  {filteredEnrollStudents.map((student, index) => (
-                     <label 
-                       key={student.id} 
-                       style={{ 
-                         display: 'flex', 
-                         alignItems: 'center', 
-                         padding: '0.75rem 1.5rem', 
-                         borderBottom: '1px solid #e2e8f0', 
-                         background: selectedStudents.includes(student.id) ? '#ecfdf5' : '#fff', 
-                         cursor: 'pointer', 
-                         transition: 'background 0.2s' 
-                       }}
-                     >
-                        <div style={{ width: '40px' }}>
-                          <input 
-                            type="checkbox" 
-                            checked={selectedStudents.includes(student.id)}
-                            onChange={() => toggleStudentEnroll(student.id)}
-                            style={{ width: '16px', height: '16px', accentColor: '#059669', cursor: 'pointer' }}
-                          />
-                        </div>
-                        <div style={{ width: '50px', fontSize: '0.85rem', color: '#64748b' }}>{index + 1}</div>
-                        <div style={{ flex: 2, fontWeight: 700, fontSize: '0.9rem', color: '#0f172a' }}>{student.name}</div>
-                        <div style={{ flex: 1, fontSize: '0.85rem', color: '#475569' }}>{student.matrikOrId}</div>
-                        <div style={{ flex: 1, fontSize: '0.8rem' }}>
-                           <span style={{ 
-                             padding: '0.2rem 0.6rem', 
-                             borderRadius: '6px', 
-                             background: student.classId === enrollClassId ? '#dcfce7' : student.classId ? '#fef3c7' : '#f1f5f9', 
-                             color: student.classId === enrollClassId ? '#166534' : student.classId ? '#b45309' : '#64748b', 
-                             fontWeight: 600 
-                           }}>
-                             {student.classId === enrollClassId ? 'Kelas Ini' : student.classId ? classes.find(c => c.id === student.classId)?.name : 'Belum Ditetapkan'}
-                           </span>
-                        </div>
-                     </label>
-                  ))}
+                  {filteredEnrollStudents.map((student, index) => {
+                    const studentClassInSession = getStudentClassInCurrentSession(student.id);
+                    const isEnrolledInThisClass = studentClassInSession === enrollClassId;
+                    
+                    return (
+                      <label 
+                        key={student.id} 
+                        style={{ 
+                          display: 'flex', 
+                          alignItems: 'center', 
+                          padding: '0.75rem 1.5rem', 
+                          borderBottom: '1px solid #e2e8f0', 
+                          background: selectedStudents.includes(student.id) ? '#ecfdf5' : '#fff', 
+                          cursor: isActiveSessionSelected ? 'pointer' : 'default', 
+                          transition: 'background 0.2s' 
+                        }}
+                      >
+                         {isActiveSessionSelected && (
+                           <div style={{ width: '40px' }}>
+                             <input 
+                               type="checkbox" 
+                               checked={selectedStudents.includes(student.id)}
+                               onChange={() => toggleStudentEnroll(student.id)}
+                               style={{ width: '16px', height: '16px', accentColor: '#059669', cursor: 'pointer' }}
+                             />
+                           </div>
+                         )}
+                         
+                         <div style={{ width: '50px', fontSize: '0.85rem', color: '#64748b' }}>{index + 1}</div>
+                         <div style={{ flex: 2, fontWeight: 700, fontSize: '0.9rem', color: '#0f172a' }}>{student.name}</div>
+                         <div style={{ flex: 1, fontSize: '0.85rem', color: '#475569' }}>{student.matrikOrId}</div>
+                         <div style={{ flex: 1, fontSize: '0.8rem' }}>
+                            <span style={{ 
+                              padding: '0.2rem 0.6rem', 
+                              borderRadius: '6px', 
+                              background: isEnrolledInThisClass ? '#dcfce7' : studentClassInSession ? '#fef3c7' : '#f1f5f9', 
+                              color: isEnrolledInThisClass ? '#166534' : studentClassInSession ? '#b45309' : '#64748b', 
+                              fontWeight: 600 
+                            }}>
+                              {isEnrolledInThisClass ? 'Kelas Ini' : studentClassInSession ? classes.find(c => c.id === studentClassInSession)?.name : 'Belum Ditetapkan'}
+                            </span>
+                         </div>
+                      </label>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1267,21 +1583,21 @@ export default function AdminKelasPage() {
             <div style={{ padding: '1.25rem 1.5rem', borderTop: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#fff' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 <div style={{ background: '#dcfce7', color: '#166534', padding: '0.3rem 0.8rem', borderRadius: '20px', fontSize: '0.85rem', fontWeight: 800 }}>
-                  {selectedStudents.length} Terpilih
+                  {isActiveSessionSelected ? `${selectedStudents.length} Terpilih` : `${filteredEnrollStudents.length} Pelajar`}
                 </div>
               </div>
               <div style={{ display: 'flex', gap: '0.75rem' }}>
-                <button type="button" onClick={() => setShowEnrollModal(false)} style={{ padding: '0.65rem 1.5rem', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.85rem', fontWeight: 600, cursor: 'pointer' }}>Batal</button>
-                <button type="button" onClick={saveEnrollment} style={{ padding: '0.65rem 1.5rem', borderRadius: '8px', border: 'none', background: '#059669', color: '#fff', fontSize: '0.85rem', fontWeight: 700, cursor: 'pointer', boxShadow: '0 4px 6px rgba(5, 150, 105, 0.2)' }}>Simpan Senarai</button>
+                <button type="button" onClick={() => setShowEnrollModal(false)} style={{ padding: '0.65rem 1.5rem', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.85rem', fontWeight: 600, cursor: 'pointer' }}>Tutup</button>
+                {isActiveSessionSelected && (
+                  <button type="button" onClick={saveEnrollment} style={{ padding: '0.65rem 1.5rem', borderRadius: '8px', border: 'none', background: '#059669', color: '#fff', fontSize: '0.85rem', fontWeight: 700, cursor: 'pointer', boxShadow: '0 4px 6px rgba(5, 150, 105, 0.2)' }}>Simpan Senarai</button>
+                )}
               </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* ==============================================================
-          MODAL: TAMBAH SLOT JADUAL
-      ============================================================== */}
+      {/* MODAL: TAMBAH SLOT JADUAL */}
       {showAddSlotModal && (
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, backdropFilter: 'blur(4px)', padding: '1.25rem' }}>
           <div style={{ backgroundColor: '#ffffff', borderRadius: '16px', width: '100%', maxWidth: '450px', overflow: 'hidden', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)' }}>
@@ -1293,7 +1609,24 @@ export default function AdminKelasPage() {
                 <X size={18} />
               </button>
             </div>
+
             <form onSubmit={handleSaveSlot} style={{ padding: '1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              
+              <div style={{ background: '#f8fafc', padding: '0.75rem 1rem', borderRadius: '8px', border: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600 }}>Kelas:</span>
+                  <div style={{ fontSize: '0.85rem', fontWeight: 800, color: '#0f172a' }}>
+                    {classes.find(c => c.id === selectedClassId)?.name || 'Pilih Kelas'}
+                  </div>
+                </div>
+                <div style={{ textAlign: 'right' }}>
+                  <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600 }}>Sesi:</span>
+                  <div style={{ fontSize: '0.85rem', fontWeight: 800, color: '#0062ff' }}>
+                    {academicSessions.find(s => s.id === selectedAcademicSessionId)?.name || 'Sesi Semasa'}
+                  </div>
+                </div>
+              </div>
+
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
                 <div>
                   <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 700, color: '#475569', marginBottom: '0.4rem' }}>Hari</label>
@@ -1360,16 +1693,14 @@ export default function AdminKelasPage() {
               </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem', marginTop: '1rem' }}>
                 <button type="button" onClick={() => setShowAddSlotModal(false)} style={{ padding: '0.6rem 1.25rem', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.85rem', fontWeight: 600, cursor: 'pointer' }}>Batal</button>
-                <button type="submit" style={{ padding: '0.6rem 1.25rem', borderRadius: '8px', border: 'none', background: '#0062ff', color: '#fff', fontSize: '0.85rem', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem' }}><Save size={15} /> Simpan ke Jadual</button>
+                <button type="submit" style={{ padding: '0.6rem 1.25rem', borderRadius: '8px', border: 'none', background: '#0062ff', color: '#fff', fontSize: '0.85rem', fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem' }}><Save size={15}/> Simpan ke Jadual</button>
               </div>
             </form>
           </div>
         </div>
       )}
 
-      {/* ==============================================================
-          MODAL: KEMASKINI / EDIT SLOT JADUAL
-      ============================================================== */}
+      {/* MODAL: KEMASKINI / EDIT SLOT JADUAL */}
       {showEditSlotModal && editingSlot && (
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15, 23, 42, 0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, backdropFilter: 'blur(4px)', padding: '1.25rem' }}>
           <div style={{ backgroundColor: '#ffffff', borderRadius: '16px', width: '100%', maxWidth: '450px', overflow: 'hidden', boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.25)' }}>

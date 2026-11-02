@@ -8,7 +8,7 @@ import {
   Search, Filter, Download, FileText, 
   Printer, History, X, BookOpenCheck, UserRoundSearch, PrinterCheck,
   Phone, User, Calendar, CalendarClock, Loader2,
-  MapPin, Mail, Briefcase, ShieldAlert, Activity, CreditCard, ShieldCheck, UserCheck
+  MapPin, Mail, Briefcase, ShieldAlert, Activity, CreditCard, ShieldCheck, UserCheck, AlertCircle
 } from 'lucide-react';
 import styles from './Laporan.module.css';
 
@@ -100,6 +100,9 @@ export default function KehadiranLaporanPage() {
   const [students, setStudents] = useState<StudentReport[]>([]);
   const [guruName, setGuruName] = useState<string>('Guru');
   const [senaraiKelas, setSenaraiKelas] = useState<{id: string, name: string}[]>([]);
+  
+  // SECURITY GATE STATE
+  const [activeSession, setActiveSession] = useState<any>(null);
 
   // BINA DATA PELAJAR DARI SUPABASE (HANYA PELAJAR YANG DI-ASSIGN)
   useEffect(() => {
@@ -120,7 +123,22 @@ export default function KehadiranLaporanPage() {
         const currentGuruName = teacherProfile?.full_name || 'Guru';
         setGuruName(currentGuruName);
 
-        // 1. Tarik Senarai Kelas Sebenar dari jadual 'classes'
+        // 1. SEMAK & DAPATKAN SESI AKADEMIK AKTIF SAHAJA (SECURITY FIX)
+        const { data: sessionData } = await supabase
+          .from('academic_sessions')
+          .select('*')
+          .eq('status', 'active')
+          .single();
+
+        if (!sessionData) {
+          setActiveSession(null);
+          setIsLoading(false);
+          return;
+        }
+        
+        setActiveSession(sessionData);
+
+        // 2. Tarik Senarai Kelas Sebenar dari jadual 'classes'
         const classMap = new Map<string, string>();
         const classesList: {id: string, name: string}[] = [];
         const assignedClassIds = new Set<string>();
@@ -139,7 +157,7 @@ export default function KehadiranLaporanPage() {
               classMap.set(c.id, name);
               classesList.push({ id: c.id, name });
 
-              // Semak jika guru ini adalah guru kelas / guru tasmik kelas ini
+              // Semak jika guru ini adalah guru kelas / guru tasmik kelas ini (SECURITY FIX)
               if (
                 c.teacher_id === currentTeacherId ||
                 c.guru_id === currentTeacherId ||
@@ -168,7 +186,7 @@ export default function KehadiranLaporanPage() {
           }
         } catch (e) {}
 
-        // 2. Tarik Rekod Penilaian Guru ini
+        // 3. Tarik Rekod Penilaian Guru ini
         const { data: evaluationsData } = await supabase
           .from('evaluations')
           .select('*')
@@ -183,13 +201,13 @@ export default function KehadiranLaporanPage() {
           });
         }
 
-        // 3. Tarik Rekod Kehadiran
+        // 4. Tarik Rekod Kehadiran
         const { data: attendanceData } = await supabase
           .from('attendance')
           .select('*')
           .order('created_at', { ascending: false });
 
-        // 4. Tarik Semua Profil Pelajar
+        // 5. Tarik Semua Profil Pelajar
         const { data: pelajarList } = await supabase
           .from('profiles')
           .select('*')
@@ -205,30 +223,40 @@ export default function KehadiranLaporanPage() {
           });
         }
 
-        // KEMASKINI SENARAI KELAS UNTUK FILTER (HANYA KELAS YANG DIAJAR GURU)
+        // 6. DAPATKAN PELAJAR BERDAFTAR (ENROLLMENTS) UNTUK SESI AKTIF & KELAS GURU INI SAHAJA (SECURITY FIX)
+        const activeClassIdsArr = Array.from(assignedClassIds);
+        
+        let enrollments: any[] = [];
+        if (activeClassIdsArr.length > 0) {
+          const { data: enrollData } = await supabase
+            .from('class_enrollments')
+            .select('student_id, class_id, status')
+            .eq('session_id', sessionData.id)
+            .in('class_id', activeClassIdsArr)
+            .eq('status', 'Aktif');
+            
+          if (enrollData) enrollments = enrollData;
+        }
+
+        const enrolledStudentIds = new Set(enrollments.map(e => e.student_id));
+        
+        // TAMPALAN FIX: SET KELAS YANG MEMPUNYAI PELAJAR AKTIF PADA SESI INI SAHAJA
+        const activeEnrolledClassIds = new Set(enrollments.map(e => e.class_id));
+
+        // KEMASKINI SENARAI KELAS UNTUK FILTER (HANYA KELAS GURU YANG ADA PELAJAR DAFTAR SESI AKTIF)
         const filteredClassesList = classesList.filter(c => 
-          assignedClassIds.size === 0 || assignedClassIds.has(c.id)
+          assignedClassIds.has(c.id) && activeEnrolledClassIds.has(c.id) // SECURITY FIX
         );
         setSenaraiKelas(filteredClassesList);
 
-        // 5. PENAPISAN KRITIKAL: HANYA PELAJAR YANG DI-ASSIGN KEPADA GURU INI
+        // 7. PENAPISAN KRITIKAL: HANYA PELAJAR YANG DI-ASSIGN KEPADA GURU INI & DALAM SESI AKTIF
         const assignedStudents = (pelajarList || []).filter((pelajar: any) => {
-          // A. Pelajar mempunyai teacher_id atau guru_id guru ini
-          if (pelajar.teacher_id === currentTeacherId || pelajar.guru_id === currentTeacherId) {
-            return true;
-          }
+          // A. Pelajar wajib ada dalam pendaftaran kelas aktif untuk guru ini
+          if (enrolledStudentIds.has(pelajar.id)) return true;
+          
+          // B. Atau pelajar secara terus mempunyai teacher_id guru ini (Legacy support)
+          if (pelajar.teacher_id === currentTeacherId || pelajar.guru_id === currentTeacherId) return true;
 
-          // B. Pelajar berada dalam kelas yang diassignkan kepada guru ini
-          if (pelajar.class_id && assignedClassIds.has(pelajar.class_id)) {
-            return true;
-          }
-
-          // C. Pelajar pernah dinilai oleh guru ini
-          if (assignedStudentIds.has(pelajar.id)) {
-            return true;
-          }
-
-          // Pelajar tanpa kelas atau dari kelas guru lain (seperti Budin Sukun) ditapis keluar
           return false;
         });
 
@@ -312,7 +340,10 @@ export default function KehadiranLaporanPage() {
             else mIssue = 'Tiada (Lancar)';
           }
 
-          const actualClassName = pelajar.class_id ? (classMap.get(pelajar.class_id) || pelajar.class_id) : 'Tiada Kelas';
+          // Cari class_id dari pendaftaran aktif
+          const enrollInfo = enrollments.find((e: any) => e.student_id === pelajar.id);
+          const activeClassId = enrollInfo?.class_id || pelajar.class_id;
+          const actualClassName = activeClassId ? (classMap.get(activeClassId) || activeClassId) : 'Tiada Kelas';
 
           allStudents.push({
             id: pelajar.id,
@@ -320,7 +351,7 @@ export default function KehadiranLaporanPage() {
             name: pelajar.full_name,
             image: pelajar.avatar_url || `https://ui-avatars.com/api/?name=${encodeURIComponent(pelajar.full_name)}&background=0f172a&color=fff`,
             className: actualClassName,
-            classId: pelajar.class_id,
+            classId: activeClassId,
             phone: pelajar.phone || '-',
             guardian: pelajar.guardian || `Penjaga kepada ${pelajar.full_name}`,
             guardianPhone: pelajar.guardian_phone || '-',
@@ -461,88 +492,109 @@ export default function KehadiranLaporanPage() {
           </div>
         </div>
 
-        {/* BAR PENAPIS & CETAK SEMUA */}
-        <div className={styles.filterBar}>
-          <div className={styles.searchBox}>
-            <Search size={18} color="#94a3b8" />
-            <input type="text" placeholder="Cari nama atau matrik..." className={styles.searchInput} value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} />
+        {/* KAWALAN PAPARAN (JIKA TIADA SESI AKTIF ATAU TIADA KELAS) */}
+        {!activeSession && !isLoading ? (
+          <div style={{ background: '#fff', borderRadius: '16px', border: '1px solid #eef2f6', padding: '4rem 2rem', textAlign: 'center', margin: '2rem 0' }}>
+            <AlertCircle size={56} color="#94a3b8" style={{ margin: '0 auto 1rem auto' }} />
+            <h2 style={{ margin: '0 0 0.5rem 0', color: '#0f172a', fontSize: '1.3rem' }}>Tiada Sesi Akademik Aktif</h2>
+            <p style={{ color: '#64748b', maxWidth: '500px', margin: '0 auto' }}>
+              Pentadbir belum mengaktifkan sebarang sesi persekolahan baharu atau sesi sebelum ini telah diarkibkan. Sila rujuk pihak pengurusan.
+            </p>
           </div>
-          <select className={styles.filterSelect} value={selectedClass} onChange={(e) => setSelectedClass(e.target.value)}>
-            <option value="Semua Kelas">Semua Kelas Saya</option>
-            {senaraiKelas.map(cls => (
-              <option key={cls.id} value={cls.name}>{cls.name}</option>
-            ))}
-          </select>
-          <button className={styles.printAllBtn} onClick={() => setIsBatchPrintOpen(true)} disabled={students.length === 0}>
-            <PrinterCheck size={18} /> Cetak Pukal Semua ({filteredStudents.length})
-          </button>
-        </div>
+        ) : senaraiKelas.length === 0 && !isLoading ? (
+          <div style={{ background: '#fff', borderRadius: '16px', border: '1px solid #eef2f6', padding: '4rem 2rem', textAlign: 'center', margin: '2rem 0' }}>
+            <AlertCircle size={56} color="#94a3b8" style={{ margin: '0 auto 1rem auto' }} />
+            <h2 style={{ margin: '0 0 0.5rem 0', color: '#0f172a', fontSize: '1.3rem' }}>Tiada Pelajar Berdaftar</h2>
+            <p style={{ color: '#64748b', maxWidth: '500px', margin: '0 auto' }}>
+              Sesi aktif sedang berjalan, tetapi pentadbir belum menugaskan (*assign*) mana-mana pelajar ke dalam kelas anda untuk sesi ini. Sila rujuk pihak pengurusan.
+            </p>
+          </div>
+        ) : (
+          <>
+            {/* BAR PENAPIS & CETAK SEMUA */}
+            <div className={styles.filterBar}>
+              <div className={styles.searchBox}>
+                <Search size={18} color="#94a3b8" />
+                <input type="text" placeholder="Cari nama atau matrik..." className={styles.searchInput} value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} />
+              </div>
+              <select className={styles.filterSelect} value={selectedClass} onChange={(e) => setSelectedClass(e.target.value)}>
+                <option value="Semua Kelas">Semua Kelas Saya</option>
+                {senaraiKelas.map(cls => (
+                  <option key={cls.id} value={cls.name}>{cls.name}</option>
+                ))}
+              </select>
+              <button className={styles.printAllBtn} onClick={() => setIsBatchPrintOpen(true)} disabled={students.length === 0}>
+                <PrinterCheck size={18} /> Cetak Pukal Semua ({filteredStudents.length})
+              </button>
+            </div>
 
-        {/* TAB NAVIGATION */}
-        <div className={styles.tabContainer}>
-          <button className={`${styles.tabBtn} ${activeTab === 'prestasi' ? styles.activeTab : ''}`} onClick={() => setActiveTab('prestasi')}><BookOpenCheck size={18} /> Laporan Prestasi Hafazan</button>
-          <button className={`${styles.tabBtn} ${activeTab === 'kehadiran' ? styles.activeTab : ''}`} onClick={() => setActiveTab('kehadiran')}><CalendarClock size={18} /> Laporan Kehadiran Kelas</button>
-        </div>
+            {/* TAB NAVIGATION */}
+            <div className={styles.tabContainer}>
+              <button className={`${styles.tabBtn} ${activeTab === 'prestasi' ? styles.activeTab : ''}`} onClick={() => setActiveTab('prestasi')}><BookOpenCheck size={18} /> Laporan Prestasi Hafazan</button>
+              <button className={`${styles.tabBtn} ${activeTab === 'kehadiran' ? styles.activeTab : ''}`} onClick={() => setActiveTab('kehadiran')}><CalendarClock size={18} /> Laporan Kehadiran Kelas</button>
+            </div>
 
-        {/* JADUAL DATA PELAJAR */}
-        <div className={`${styles.tableCard} ${!isAnyModalOpenForPrint ? styles.printableContainer : ''}`}>
-          <div className={styles.tableWrapper}>
-            <table className={styles.dataTable}>
-              <thead>
-                {activeTab === 'prestasi' ? (
-                  <tr><th>No.</th><th>No. Matrik</th><th>Nama Pelajar</th><th>Status Kehadiran</th><th>Tarikh Terakhir</th><th>Gred Semasa</th><th>Rekod Kelemahan Utama</th><th className={styles.noPrint}>Tindakan Lanjut</th></tr>
-                ) : (
-                  <tr><th>No.</th><th>No. Matrik</th><th>Nama Pelajar</th><th>Status Hari Ini</th><th>Waktu Log Masuk</th><th>Hadir (Keseluruhan)</th><th>Tidak Hadir</th><th>% Kehadiran</th><th className={styles.noPrint}>Log Terperinci</th></tr>
-                )}
-              </thead>
-              <tbody>
-                {filteredStudents.length > 0 ? (
-                  filteredStudents.map((student, index) => (
-                    <tr key={student.id}>
-                      <td>{index + 1}</td>
-                      <td>{student.matrik}</td>
-                      <td>
-                        <div className={styles.studentInfo}>
-                          <p className={styles.studentName}>{student.name}</p>
-                          <p className={styles.studentClass}>{student.className}</p>
-                        </div>
-                      </td>
-                      <td><span className={getAttendanceBadge(student.attendanceType)}>{student.attendanceType}</span></td>
-                      
-                      {activeTab === 'prestasi' ? (
-                        <>
-                          <td>{student.lastAssessment}</td>
-                          <td><span className={getGradeBadge(student.lastGrade)}>{student.lastGrade}</span></td>
-                          <td>{student.mainIssue === 'Tiada (Lancar)' || student.mainIssue === 'Tiada Rekod' ? <span className={styles.safeTag}>{student.mainIssue}</span> : <span className={styles.issueTag}>{student.mainIssue}</span>}</td>
-                          <td className={styles.noPrint}>
-                            <div className={styles.actionGroup}>
-                              <button className={styles.actionBtn} onClick={() => { setSelectedProfileStudent(student); setProfileTab('peribadi'); }} title="Lihat Profil Lengkap"><UserRoundSearch size={16} /></button>
-                              <button className={styles.actionBtn} style={{ color: '#059669', borderColor: '#a7f3d0', background: '#ecfdf5' }} onClick={() => setSelectedAttendanceStudent(student)} title="Lihat Rekod Kehadiran"><CalendarClock size={16} /></button>
-                              <button className={`${styles.actionBtn} ${styles.primary}`} onClick={() => setSelectedHistoryStudent(student)} title="Lihat Rekod Sejarah Hafazan"><History size={16} /></button>
-                              <button className={styles.actionBtn} onClick={() => setSelectedReportCardStudent(student)} title="Cetak Report Card"><Printer size={16} /></button>
+            {/* JADUAL DATA PELAJAR */}
+            <div className={`${styles.tableCard} ${!isAnyModalOpenForPrint ? styles.printableContainer : ''}`}>
+              <div className={styles.tableWrapper}>
+                <table className={styles.dataTable}>
+                  <thead>
+                    {activeTab === 'prestasi' ? (
+                      <tr><th>No.</th><th>No. Matrik</th><th>Nama Pelajar</th><th>Status Kehadiran</th><th>Tarikh Terakhir</th><th>Gred Semasa</th><th>Rekod Kelemahan Utama</th><th className={styles.noPrint}>Tindakan Lanjut</th></tr>
+                    ) : (
+                      <tr><th>No.</th><th>No. Matrik</th><th>Nama Pelajar</th><th>Status Hari Ini</th><th>Waktu Log Masuk</th><th>Hadir (Keseluruhan)</th><th>Tidak Hadir</th><th>% Kehadiran</th><th className={styles.noPrint}>Log Terperinci</th></tr>
+                    )}
+                  </thead>
+                  <tbody>
+                    {filteredStudents.length > 0 ? (
+                      filteredStudents.map((student, index) => (
+                        <tr key={student.id}>
+                          <td>{index + 1}</td>
+                          <td>{student.matrik}</td>
+                          <td>
+                            <div className={styles.studentInfo}>
+                              <p className={styles.studentName}>{student.name}</p>
+                              <p className={styles.studentClass}>{student.className}</p>
                             </div>
                           </td>
-                        </>
-                      ) : (
-                        <>
-                          <td><strong>{student.todayTime}</strong></td>
-                          <td>{student.attendanceSummary.present} Hari</td>
-                          <td>{student.attendanceSummary.absent} Hari</td>
-                          <td><span className={student.attendanceSummary.percentage >= 90 ? styles.pctGood : student.attendanceSummary.percentage >= 80 ? styles.pctWarn : styles.pctBad}>{student.attendanceSummary.percentage}%</span></td>
-                          <td className={styles.noPrint}>
-                            <button className={styles.actionBtn} style={{ color: '#059669', borderColor: '#a7f3d0', background: '#ecfdf5', margin: '0 auto' }} onClick={() => setSelectedAttendanceStudent(student)} title="Lihat Log Kehadiran Penuh"><CalendarClock size={14} /> Log Harian</button>
-                          </td>
-                        </>
-                      )}
-                    </tr>
-                  ))
-                ) : (
-                  <tr><td colSpan={9} style={{ textAlign: 'center', padding: '3rem', color: '#94a3b8' }}>Tiada pelajar yang di-assign kepada anda dijumpai.</td></tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
+                          <td><span className={getAttendanceBadge(student.attendanceType)}>{student.attendanceType}</span></td>
+                          
+                          {activeTab === 'prestasi' ? (
+                            <>
+                              <td>{student.lastAssessment}</td>
+                              <td><span className={getGradeBadge(student.lastGrade)}>{student.lastGrade}</span></td>
+                              <td>{student.mainIssue === 'Tiada (Lancar)' || student.mainIssue === 'Tiada Rekod' ? <span className={styles.safeTag}>{student.mainIssue}</span> : <span className={styles.issueTag}>{student.mainIssue}</span>}</td>
+                              <td className={styles.noPrint}>
+                                <div className={styles.actionGroup}>
+                                  <button className={styles.actionBtn} onClick={() => { setSelectedProfileStudent(student); setProfileTab('peribadi'); }} title="Lihat Profil Lengkap"><UserRoundSearch size={16} /></button>
+                                  <button className={styles.actionBtn} style={{ color: '#059669', borderColor: '#a7f3d0', background: '#ecfdf5' }} onClick={() => setSelectedAttendanceStudent(student)} title="Lihat Rekod Kehadiran"><CalendarClock size={16} /></button>
+                                  <button className={`${styles.actionBtn} ${styles.primary}`} onClick={() => setSelectedHistoryStudent(student)} title="Lihat Rekod Sejarah Hafazan"><History size={16} /></button>
+                                  <button className={styles.actionBtn} onClick={() => setSelectedReportCardStudent(student)} title="Cetak Report Card"><Printer size={16} /></button>
+                                </div>
+                              </td>
+                            </>
+                          ) : (
+                            <>
+                              <td><strong>{student.todayTime}</strong></td>
+                              <td>{student.attendanceSummary.present} Hari</td>
+                              <td>{student.attendanceSummary.absent} Hari</td>
+                              <td><span className={student.attendanceSummary.percentage >= 90 ? styles.pctGood : student.attendanceSummary.percentage >= 80 ? styles.pctWarn : styles.pctBad}>{student.attendanceSummary.percentage}%</span></td>
+                              <td className={styles.noPrint}>
+                                <button className={styles.actionBtn} style={{ color: '#059669', borderColor: '#a7f3d0', background: '#ecfdf5', margin: '0 auto' }} onClick={() => setSelectedAttendanceStudent(student)} title="Lihat Log Kehadiran Penuh"><CalendarClock size={14} /> Log Harian</button>
+                              </td>
+                            </>
+                          )}
+                        </tr>
+                      ))
+                    ) : (
+                      <tr><td colSpan={9} style={{ textAlign: 'center', padding: '3rem', color: '#94a3b8' }}>Tiada pelajar yang di-assign kepada anda dijumpai.</td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </>
+        )}
 
         {/* MODAL 1: PROFIL PELAJAR */}
         {selectedProfileStudent && (

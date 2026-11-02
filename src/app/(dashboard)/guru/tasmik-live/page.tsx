@@ -4,11 +4,11 @@ import React, { useState, useEffect, useRef, Suspense } from 'react';
 import dynamic from 'next/dynamic';
 import DashboardGuruLayout from '@/components/dashboard/DashboardGuruLayout';
 import { supabase } from '@/lib/supabase';
-import { getTeacherAssignedData, StudentProfile } from '@/lib/teacherService';
+import { StudentProfile } from '@/lib/teacherService';
 import { 
   BookOpen, AlertCircle, Send, Loader2, MousePointer2, Clock, 
   CheckCircle2, Trash2, X, Users, BellRing, Video, Lock, PhoneCall,
-  Smartphone, Award
+  Smartphone, Award, ClipboardCheck, XCircle
 } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 
@@ -72,6 +72,14 @@ function StudioTasmikContent() {
   const [selectedStudentId, setSelectedStudentId] = useState('');
   const [rekodTerakhir, setRekodTerakhir] = useState<any>(null);
 
+  // STATE TETAPAN & SESI AKTIF (Dinamik dari DB)
+  const [passingMark, setPassingMark] = useState<number>(80);
+  const [minMumtaz, setMinMumtaz] = useState<number>(90);
+  const [minJjiddan, setMinJjiddan] = useState<number>(80);
+  const [minJayyid, setMinJayyid] = useState<number>(70);
+  const [minMaqbul, setMinMaqbul] = useState<number>(50);
+  const [activeSession, setActiveSession] = useState<{id: string, name: string} | null>(null);
+
   // STATE PELAJAR MENUNGGU DI BILIK MENUNGGU
   const [waitingStudent, setWaitingStudent] = useState<{ id: string; name: string; time: string; matrik: string } | null>(null);
   const [waitingStudentsMap, setWaitingStudentsMap] = useState<Record<string, { name: string; time: string; matrik: string }>>({});
@@ -103,7 +111,8 @@ function StudioTasmikContent() {
 
   // STATE PENILAIAN
   const [recordedErrors, setRecordedErrors] = useState<RecordedError[]>([]);
-  const [selectedGrade, setSelectedGrade] = useState('Jayyid');
+  const [score, setScore] = useState<number>(100);
+  const [selectedGrade, setSelectedGrade] = useState('Mumtaz');
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
@@ -133,63 +142,139 @@ function StudioTasmikContent() {
     }
   };
 
-  // 1. TARIK DATA AWAL GURU & PELAJAR (DINAMIK)
+  // 1. TARIK DATA AWAL DENGAN SECURITY GATE (KALIS RALAT)
   useEffect(() => {
     const fetchInitialData = async () => {
       try {
-        const { data: authData } = await supabase.auth.getUser();
-        let currentTeacherId = authData?.user?.id || '';
-        let currentGuruName = 'Guru Pentasmik';
-        let studentList: StudentProfile[] = [];
-
-        if (isValidUUID(currentTeacherId)) {
-          const { data: myProfile } = await supabase
-            .from('profiles')
-            .select('id, full_name, role')
-            .eq('id', currentTeacherId)
-            .maybeSingle();
-
-          if (myProfile?.full_name) {
-            currentGuruName = myProfile.full_name;
-          }
+        // Tarik Tetapan Sistem
+        const { data: setData } = await supabase.from('settings').select('*').limit(1).maybeSingle();
+        if (setData) {
+          if (setData.passing_mark !== undefined) setPassingMark(setData.passing_mark);
+          if (setData.min_mumtaz !== undefined) setMinMumtaz(setData.min_mumtaz);
+          if (setData.min_jjiddan !== undefined) setMinJjiddan(setData.min_jjiddan);
+          if (setData.min_jayyid !== undefined) setMinJayyid(setData.min_jayyid);
+          if (setData.min_maqbul !== undefined) setMinMaqbul(setData.min_maqbul);
         }
 
+        // Semak Sesi Aktif
+        const { data: sessData } = await supabase
+          .from('academic_sessions')
+          .select('id, name')
+          .eq('status', 'active')
+          .maybeSingle();
+          
+        if (sessData) {
+          setActiveSession(sessData);
+        } else {
+          setActiveSession(null);
+          setSenaraiPelajar([]);
+          setSelectedStudentId('');
+          setIsProfileLoaded(true);
+          setTeacherName('Tiada Sesi Aktif');
+          return;
+        }
+
+        const { data: authData } = await supabase.auth.getUser();
+        if (!authData?.user) return;
+        const currentTeacherId = authData.user.id;
         setTeacherId(currentTeacherId);
+
+        const { data: profile } = await supabase
+          .from('profiles')
+          .select('*')
+          .eq('id', currentTeacherId)
+          .maybeSingle();
+
+        const currentGuruName = profile?.full_name || 'Guru Pentasmik';
         setTeacherName(currentGuruName);
 
-        if (isValidUUID(currentTeacherId)) {
-          try {
-            const assignedData = await getTeacherAssignedData(currentTeacherId, 'Guru Pentasmik');
-            if (assignedData?.students && assignedData.students.length > 0) {
-              studentList = assignedData.students;
-            }
-          } catch (e) {
-            console.warn('Ralat getTeacherAssignedData:', e);
+        const clean = (n: string) => 
+          (n || '').replace(/^(ustaz|ustazah|cikgu|guru|en|encik|tuan|puan)\s+/i, '').trim().toLowerCase();
+
+        const myNameClean = clean(currentGuruName);
+        const myFirstName = myNameClean.split(' ')[0];
+
+        const isTeacherMatch = (nameToCheck: any) => {
+          if (!nameToCheck || typeof nameToCheck !== 'string') return false;
+          const targetClean = clean(nameToCheck);
+          if (!targetClean || targetClean.length < 3) return false;
+          if (targetClean === myNameClean) return true;
+          if (myFirstName.length >= 3 && targetClean.split(' ')[0] === myFirstName) return true;
+          if (myNameClean.includes(targetClean) || targetClean.includes(myNameClean)) return true;
+          return false;
+        };
+
+        const assignedClassIds = new Set<string>();
+
+        // Tarik Kelas Guru
+        try {
+          const { data: classesData } = await supabase.from('classes').select('*');
+          if (classesData) {
+            classesData.forEach((c: any) => {
+              const matchId = (c.teacher_id && c.teacher_id === currentTeacherId) || (c.guru_id && c.guru_id === currentTeacherId);
+              const matchName = isTeacherMatch(c.teacher_name) || isTeacherMatch(c.teacher) || isTeacherMatch(c.guru);
+              if (matchId || matchName) {
+                if (c.id) assignedClassIds.add(String(c.id).trim());
+              }
+            });
+          }
+        } catch (e) {
+          console.error('Ralat menarik kelas guru:', e);
+        }
+
+        if (profile?.class_id) assignedClassIds.add(String(profile.class_id).trim());
+
+        const activeClassIdsArr = Array.from(assignedClassIds);
+        let validStudentIds: string[] = [];
+
+        if (activeClassIdsArr.length > 0 && sessData) {
+          const { data: enrollments } = await supabase
+            .from('class_enrollments')
+            .select('student_id')
+            .eq('session_id', sessData.id)
+            .in('class_id', activeClassIdsArr)
+            .eq('status', 'Aktif');
+            
+          if (enrollments && enrollments.length > 0) {
+            validStudentIds = enrollments.map(e => e.student_id);
           }
         }
 
-        if (studentList.length === 0) {
-          const { data: allPelajar } = await supabase
-            .from('profiles')
-            .select('id, full_name, matrik_or_id, role')
-            .or('role.ilike.pelajar,role.ilike.student');
+        // Jika tiada pelajar berdaftar bagi sesi aktif kelas guru ini
+        if (validStudentIds.length === 0) {
+          setSenaraiPelajar([]);
+          setSelectedStudentId('');
+          setIsProfileLoaded(true);
+          return;
+        }
 
-          if (allPelajar && allPelajar.length > 0) {
-            studentList = allPelajar as StudentProfile[];
+        // Tarik profil HANYA untuk pelajar yang sah (select('*') selamat)
+        const { data: pelajarList, error: pError } = await supabase
+          .from('profiles')
+          .select('*')
+          .in('id', validStudentIds)
+          .order('full_name', { ascending: true });
+
+        if (pError) {
+          console.error('Ralat memuatkan profil pelajar:', pError.message || pError);
+        }
+
+        const filteredPelajar = (pelajarList || []) as StudentProfile[];
+
+        if (filteredPelajar.length > 0) {
+          setSenaraiPelajar(filteredPelajar);
+          const targetStudentId = searchParams.get('studentId');
+          if (targetStudentId && filteredPelajar.some(p => p.id === targetStudentId)) {
+            setSelectedStudentId(targetStudentId);
+          } else {
+            setSelectedStudentId(filteredPelajar[0].id);
           }
+        } else {
+          setSenaraiPelajar([]);
+          setSelectedStudentId('');
         }
-
-        setSenaraiPelajar(studentList);
-
-        const targetStudentId = searchParams.get('studentId');
-        if (targetStudentId && isValidUUID(targetStudentId) && studentList.some(p => p.id === targetStudentId)) {
-          setSelectedStudentId(targetStudentId);
-        } else if (studentList.length > 0) {
-          setSelectedStudentId(studentList[0].id);
-        }
-
       } catch (err) {
-        console.error('Ralat menarik data tasmik live:', err);
+        console.error('Ralat menarik data Supabase:', err);
       } finally {
         setIsProfileLoaded(true);
       }
@@ -197,6 +282,27 @@ function StudioTasmikContent() {
 
     fetchInitialData();
   }, [searchParams]);
+
+  // LOGIK 1: AUTO-TOLAK MARKAH BILA GURU TANDA KESALAHAN DI MUSHAF
+  useEffect(() => {
+    const calculatedScore = Math.max(0, 100 - (recordedErrors.length * 2));
+    setScore(calculatedScore);
+  }, [recordedErrors.length]);
+
+  // LOGIK 2: AUTO-TUKAR BUTANG GRED BILA 'SCORE' BERUBAH
+  useEffect(() => {
+    if (score >= minMumtaz) {
+      setSelectedGrade('Mumtaz');
+    } else if (score >= minJjiddan) {
+      setSelectedGrade('Jayyid Jiddan');
+    } else if (score >= minJayyid) {
+      setSelectedGrade('Jayyid');
+    } else if (score >= minMaqbul) {
+      setSelectedGrade('Maqbul');
+    } else {
+      setSelectedGrade('Rasib');
+    }
+  }, [score, minMumtaz, minJjiddan, minJayyid, minMaqbul]);
 
   useEffect(() => {
     const urlStudentId = searchParams.get('studentId');
@@ -540,9 +646,12 @@ function StudioTasmikContent() {
       const studentObj = senaraiPelajar.find(p => p.id === selectedStudentId);
       const studentName = studentObj?.full_name || 'Pelajar';
 
+      const isPass = score >= minMaqbul;
+      const passText = isPass ? 'LULUS (Mencapai Standard)' : 'GAGAL (Perlu Ulang Segera)';
+
       const combinedNotes = recordedErrors.length > 0 
-        ? `Terdapat ${recordedErrors.length} kesalahan dikesan dalam sesi Live. ${notes ? 'Catatan: ' + notes : ''}`
-        : `Tahniah! Bacaan lancar tanpa kesalahan dalam sesi Live. ${notes ? 'Catatan: ' + notes : ''}`;
+        ? `Markah: ${score}%. Status: ${passText}. Terdapat ${recordedErrors.length} kesalahan dikesan dalam sesi Live. ${notes ? 'Catatan: ' + notes : ''}`
+        : `Markah: ${score}%. Status: ${passText}. Tahniah! Bacaan lancar tanpa kesalahan dalam sesi Live. ${notes ? 'Catatan: ' + notes : ''}`;
 
       if (isValidUUID(selectedStudentId) && isValidUUID(teacherId)) {
         await supabase
@@ -550,6 +659,9 @@ function StudioTasmikContent() {
           .insert([{
             student_id: selectedStudentId,
             teacher_id: teacherId,
+            session_id: activeSession?.id || null,
+            markah: score, 
+            is_pass: isPass, 
             surah: surahName,
             halaman: String(selectedPage),
             gred: selectedGrade,
@@ -564,7 +676,7 @@ function StudioTasmikContent() {
             user_id: selectedStudentId,
             sender_id: teacherId,
             type: 'teguran',
-            title: `Gred Semakan Tasmik Live: ${selectedGrade}`,
+            title: `Gred Semakan Tasmik Live: ${selectedGrade} (${score}%)`,
             message: combinedNotes
           }]);
       }
@@ -572,6 +684,7 @@ function StudioTasmikContent() {
       setSuccessMsg(`Penilaian Tasmik Online untuk ${studentName} berjaya dihantar!`);
       setRecordedErrors([]);
       setNotes('');
+      setScore(100);
       handleEndCall();
 
       setTimeout(() => {
@@ -590,6 +703,8 @@ function StudioTasmikContent() {
   const activeStudent = senaraiPelajar.find(p => p.id === selectedStudentId);
   const activeStudentName = activeStudent?.full_name || (senaraiPelajar.length === 0 ? 'Tiada Pelajar Di-Assign' : 'Pilih Pelajar');
   const activeDynamicRoomName = teacherId ? `Bilik-Tasmik-${teacherId}` : 'Bilik-Tasmik-Umum';
+
+  const isPass = score >= minMaqbul;
 
   return (
     <DashboardGuruLayout userName={teacherName} userRole="Ketua Pentasmik">
@@ -652,6 +767,14 @@ function StudioTasmikContent() {
           </div>
 
           <div className="tasmik-top-action-group">
+            
+            {/* TAG SESI AKTIF */}
+            {activeSession && (
+              <span style={{ display: 'inline-block', fontSize: '0.75rem', background: '#334155', color: '#cbd5e1', padding: '0.35rem 0.65rem', borderRadius: '6px', fontWeight: 700, border: '1px solid #475569' }}>
+                {activeSession.name}
+              </span>
+            )}
+
             {/* DROPDOWN PEMILIH PELAJAR */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', background: isCallActive ? '#090d16' : '#1e293b', padding: '0.35rem 0.65rem', borderRadius: '8px', border: isCallActive ? '1px dashed #475569' : '1px solid #334155', flex: 1, minWidth: '220px' }}>
               {isCallActive ? <Lock size={15} color="#f59e0b" /> : <Users size={15} color="#94a3b8" />}
@@ -665,7 +788,7 @@ function StudioTasmikContent() {
                 style={{ width: '100%', background: isCallActive ? '#090d16' : '#0f172a', color: isCallActive ? '#94a3b8' : '#ffffff', border: 'none', fontSize: '0.82rem', fontWeight: 700, cursor: (isCallActive || senaraiPelajar.length === 0) ? 'not-allowed' : 'pointer', outline: 'none', opacity: isCallActive ? 0.8 : 1 }}
               >
                 {senaraiPelajar.length === 0 ? (
-                  <option value="">Tiada Pelajar Di-Assign</option>
+                  <option value="">Tiada Pelajar Di-Assign Untuk Sesi Aktif</option>
                 ) : (
                   senaraiPelajar.map(p => {
                     const isWaiting = !!waitingStudentsMap[p.id];
@@ -705,7 +828,7 @@ function StudioTasmikContent() {
           </div>
           <div>
             {rekodTerakhir ? (
-              <span>Lalu: <strong>{rekodTerakhir.surah}</strong> | Halaman: <strong>{rekodTerakhir.halaman && rekodTerakhir.halaman !== 'Penuh' ? rekodTerakhir.halaman : '-'}</strong> | Gred: <strong style={{ color: '#059669' }}>{rekodTerakhir.gred}</strong></span>
+              <span>Lalu: <strong>{rekodTerakhir.surah}</strong> | Halaman: <strong>{rekodTerakhir.halaman && rekodTerakhir.halaman !== 'Penuh' ? rekodTerakhir.halaman : '-'}</strong> | Gred: <strong style={{ color: rekodTerakhir.is_pass === false ? '#dc2626' : '#059669' }}>{rekodTerakhir.gred} {rekodTerakhir.markah ? `(${rekodTerakhir.markah}%)` : ''}</strong></span>
             ) : (
               <span style={{ color: '#94a3b8' }}>Tiada rekod tasmik lalu.</span>
             )}
@@ -762,17 +885,7 @@ function StudioTasmikContent() {
 
             {/* PANEL PENILAIAN */}
             <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-              <div>
-                <span style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0f172a', display: 'block', marginBottom: '0.5rem' }}>Gred Penilaian Akhir</span>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.45rem' }}>
-                  {['Mumtaz', 'Jayyid Jiddan', 'Jayyid', 'Maqbul', 'Rasib'].map(g => (
-                    <button key={g} type="button" onClick={() => setSelectedGrade(g)} style={{ padding: '0.6rem 0.25rem', fontSize: '0.75rem', fontWeight: 700, borderRadius: '8px', border: selectedGrade === g ? '2px solid #0062ff' : '1px solid #cbd5e1', background: selectedGrade === g ? '#eff6ff' : '#fff', color: selectedGrade === g ? '#0062ff' : '#475569', cursor: 'pointer', minHeight: '42px', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'all 0.15s ease' }}>
-                      {g}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
+              
               <div>
                 <span style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0f172a', display: 'block', marginBottom: '0.4rem' }}>
                   Kesalahan Dikesan ({recordedErrors.length})
@@ -791,6 +904,62 @@ function StudioTasmikContent() {
                       </div>
                     ))
                   )}
+                </div>
+              </div>
+
+              {/* SEKSYEN PENGIRAAN MARKAH DINAMIK & KEPUTUSAN */}
+              <div style={{ borderTop: '1px dashed #e2e8f0', paddingTop: '1.25rem' }}>
+                <h3 style={{ margin: '0 0 0.75rem 0', fontSize: '0.85rem', color: '#0f172a', display: 'flex', alignItems: 'center', gap: '0.4rem' }}><ClipboardCheck size={16} color="#0062ff" /> Markah & Keputusan (Lulus Min: {minMaqbul}%)</h3>
+                
+                <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', background: isPass ? '#f0fdf4' : '#fef2f2', padding: '0.75rem', borderRadius: '12px', border: `1px solid ${isPass ? '#86efac' : '#fecaca'}`, transition: 'all 0.3s' }}>
+                  <div style={{ flex: 1, minWidth: '70px' }}>
+                    <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#475569', marginBottom: '0.25rem' }}>Markah %</label>
+                    <input 
+                      type="number" 
+                      min="0" max="100" 
+                      value={score} 
+                      onChange={(e) => setScore(Number(e.target.value))} 
+                      style={{ width: '100%', padding: '0.5rem', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '1.1rem', fontWeight: 800, color: '#0f172a', outline: 'none', background: '#ffffff', textAlign: 'center' }}
+                    />
+                  </div>
+                  <div style={{ flex: 2 }}>
+                     <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#475569', marginBottom: '0.25rem' }}>Status Hafazan</label>
+                     <div style={{ fontSize: '0.9rem', fontWeight: 800, color: isPass ? '#16a34a' : '#dc2626', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                       {isPass ? <CheckCircle2 size={18}/> : <XCircle size={18}/>}
+                       {isPass ? 'LULUS (Mencapai Standard)' : 'GAGAL (Perlu Ulang Segera)'}
+                     </div>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <span style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0f172a', display: 'block', marginBottom: '0.5rem' }}>Autopilih Gred</span>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.45rem' }}>
+                  <button 
+                    type="button" 
+                    onClick={() => setSelectedGrade('Mumtaz')} 
+                    style={{ 
+                      gridColumn: '1 / -1',
+                      padding: '0.75rem', fontSize: '0.85rem', fontWeight: 700, borderRadius: '8px', 
+                      border: selectedGrade === 'Mumtaz' ? 'none' : '1px solid #cbd5e1', 
+                      background: selectedGrade === 'Mumtaz' ? '#10b981' : '#ffffff', 
+                      color: selectedGrade === 'Mumtaz' ? '#ffffff' : '#475569', 
+                      cursor: 'pointer', transition: 'all 0.15s' 
+                    }}>Mumtaz</button>
+
+                  {['Jayyid Jiddan', 'Jayyid', 'Maqbul', 'Rasib'].map(g => (
+                    <button 
+                      key={g}
+                      type="button" 
+                      onClick={() => setSelectedGrade(g)} 
+                      style={{ 
+                        padding: '0.75rem', fontSize: '0.85rem', fontWeight: 700, borderRadius: '8px', 
+                        border: selectedGrade === g ? 'none' : '1px solid #cbd5e1', 
+                        background: selectedGrade === g ? (g === 'Rasib' ? '#ef4444' : '#10b981') : '#ffffff', 
+                        color: selectedGrade === g ? '#ffffff' : '#475569', 
+                        cursor: 'pointer', transition: 'all 0.15s' 
+                      }}>{g}</button>
+                  ))}
                 </div>
               </div>
 
@@ -869,7 +1038,7 @@ function StudioTasmikContent() {
                 <div style={{ fontFamily: '"Amiri Quran", serif', fontSize: '1.5rem', direction: 'rtl', marginTop: '0.3rem' }}>{highlightedText}</div>
               </div>
 
-              <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Pilih jenis ralat bacaan:</span>
+              <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Pilih jenis ralat bacaan (Ditolak 2 Markah):</span>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
                 <button type="button" onClick={() => handleAddError('Tajwid / Dengung')} style={{ padding: '0.75rem', background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1d4ed8', borderRadius: '8px', fontWeight: 700, fontSize: '0.82rem', cursor: 'pointer', minHeight: '46px' }}>🔤 Tajwid</button>
