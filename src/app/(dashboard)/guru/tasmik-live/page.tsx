@@ -84,9 +84,10 @@ function StudioTasmikContent() {
   const [waitingStudent, setWaitingStudent] = useState<{ id: string; name: string; time: string; matrik: string } | null>(null);
   const [waitingStudentsMap, setWaitingStudentsMap] = useState<Record<string, { name: string; time: string; matrik: string }>>({});
 
-  // REFS UNTUK MENJEJAK STATUS TANPA ISU CLOSURE REACT
+  // REFS UNTUK MENJEJAK STATUS TANPA ISU CLOSURE REACT & SIMPAN SALURAN AKTIF
   const dismissedStudentsRef = useRef<Set<string>>(new Set());
   const isCallActiveRef = useRef(false);
+  const waitingChannelRef = useRef<any>(null);
 
   // STATE STATUS PANGGILAN VIDEO LIVE
   const [isCallActive, setIsCallActive] = useState(false);
@@ -248,7 +249,7 @@ function StudioTasmikContent() {
           return;
         }
 
-        // Tarik profil HANYA untuk pelajar yang sah (select('*') selamat)
+        // Tarik profil HANYA untuk pelajar yang sah
         const { data: pelajarList, error: pError } = await supabase
           .from('profiles')
           .select('*')
@@ -313,10 +314,12 @@ function StudioTasmikContent() {
     }
   }, [isProfileLoaded, searchParams, senaraiPelajar]);
 
-  // 1b. DENGAR ISYARAT BILIK MENUNGGU (REALTIME DB)
+  // 1b. DENGAR ISYARAT BILIK MENUNGGU & SIMPAN REF SALURAN UNTUK HANTAR JEMPUTAN
   useEffect(() => {
-    const waitingChannel = supabase
-      .channel('tasmik_waiting_room')
+    const waitingChannel = supabase.channel('tasmik_waiting_room');
+    waitingChannelRef.current = waitingChannel;
+
+    waitingChannel
       .on('broadcast', { event: 'student_waiting' }, (payload) => {
         const data = payload?.payload;
         if (!data) return;
@@ -363,6 +366,7 @@ function StudioTasmikContent() {
       .subscribe();
 
     return () => {
+      waitingChannelRef.current = null;
       supabase.removeChannel(waitingChannel);
     };
   }, []);
@@ -414,7 +418,10 @@ function StudioTasmikContent() {
         if (found) {
           setSelectedSurahId(found.number);
           if (rekodTerakhir.halaman && rekodTerakhir.halaman !== 'Penuh') {
-            setSelectedPage(Number(rekodTerakhir.halaman));
+            const pageNum = Number(rekodTerakhir.halaman);
+            if (!isNaN(pageNum) && pageNum > 0) {
+              setSelectedPage(pageNum);
+            }
           }
         }
       }
@@ -539,7 +546,7 @@ function StudioTasmikContent() {
     setWaitingStudent(null);
   };
 
-  // 9. PANGGIL PELAJAR KE BILIK LIVE (ROOM DINAMIK)
+  // 9. PANGGIL PELAJAR KE BILIK LIVE (ROOM DINAMIK & BROADCAST STABIL)
   const handleInviteStudent = async (targetStudentId?: string) => {
     if (waitingStudent) {
       if (waitingStudent.id) dismissedStudentsRef.current.add(waitingStudent.id);
@@ -571,16 +578,32 @@ function StudioTasmikContent() {
 
       const dynamicRoomName = teacherId ? `Bilik-Tasmik-${teacherId}` : 'Bilik-Tasmik-Umum';
 
-      const waitingChannel = supabase.channel('tasmik_waiting_room');
-      waitingChannel.send({
-        type: 'broadcast',
-        event: 'call_started',
-        payload: {
-          studentId: activeTargetId,
-          teacherId: teacherId,
-          roomName: dynamicRoomName
-        }
-      });
+      // TAMPALAN FIX: Gunakan saluran yang sudah dilanggan (waitingChannelRef) pada nama saluran yang sama ('tasmik_waiting_room')
+      const callPayload = {
+        studentId: activeTargetId,
+        teacherId: teacherId,
+        roomName: dynamicRoomName
+      };
+
+      if (waitingChannelRef.current) {
+        waitingChannelRef.current.send({
+          type: 'broadcast',
+          event: 'call_started',
+          payload: callPayload
+        });
+      } else {
+        const tempCh = supabase.channel('tasmik_waiting_room');
+        tempCh.subscribe((status) => {
+          if (status === 'SUBSCRIBED') {
+            tempCh.send({
+              type: 'broadcast',
+              event: 'call_started',
+              payload: callPayload
+            });
+            setTimeout(() => supabase.removeChannel(tempCh), 3000);
+          }
+        });
+      }
 
       if (isValidUUID(activeTargetId)) {
         const notifPayload: any = {
@@ -851,7 +874,7 @@ function StudioTasmikContent() {
           
           {/* KOLUM KIRI: VIDEO CALL LIVEKIT & BORANG GRED */}
           <div className={`tasmik-panel-col ${mobileTab === 'panel' ? 'show-mobile' : 'hide-mobile'}`}>
-            <div style={{ background: '#0f172a', borderRadius: '16px', overflow: 'hidden', minHeight: '260px', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)' }}>
+            <div style={{ background: '#0f172a', borderRadius: '16px', overflow: 'hidden', minHeight: isCallActive ? '440px' : '260px', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)', transition: 'min-height 0.25s ease' }}>
               {!isCallActive ? (
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '260px', padding: '2rem 1.5rem', textAlign: 'center', color: '#94a3b8' }}>
                   <div style={{ width: '60px', height: '60px', borderRadius: '50%', background: '#1e293b', color: '#60a5fa', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '1rem', border: '1px solid #334155' }}>
@@ -872,6 +895,7 @@ function StudioTasmikContent() {
                 </div>
               ) : isProfileLoaded ? (
                 <LiveKitRoomView 
+                  key={activeDynamicRoomName}
                   roomName={activeDynamicRoomName} 
                   userName={`${teacherName} (Guru Pentasmik)`} 
                   onDisconnect={handleEndCall} 

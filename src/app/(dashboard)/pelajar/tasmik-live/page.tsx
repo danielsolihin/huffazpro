@@ -71,14 +71,15 @@ export default function TasmikLivePage() {
   const [playingAudioId, setPlayingAudioId] = useState<number | null>(null);
   const qariAudioRef = useRef<HTMLAudioElement | null>(null);
 
-  // STATE SUPABASE
+  // STATE SUPABASE & BILIK LIVEKIT
   const [studentName, setStudentName] = useState('Pelajar');
   const [studentId, setStudentId] = useState('');
   const [matrikId, setMatrikId] = useState('');
+  const [assignedTeacherId, setAssignedTeacherId] = useState<string>('');
   const [rekodTerakhir, setRekodTerakhir] = useState<any>(null);
   const [dynamicLiveRoom, setDynamicLiveRoom] = useState<string>('Bilik-Tasmik-Umum');
 
-  // 1. TARIK DATA PELAJAR & REKOD TERAKHIR DARI SUPABASE
+  // 1. TARIK DATA PELAJAR, GURU SELIAAN (SESI AKTIF) & REKOD TERAKHIR
   useEffect(() => {
     const fetchStudentData = async () => {
       try {
@@ -101,6 +102,45 @@ export default function TasmikLivePage() {
               .maybeSingle();
 
             if (lastEval) setRekodTerakhir(lastEval);
+
+            // TAMPALAN FIX 1: Cari ID Guru Kelas dari Sesi Aktif agar nama bilik sentiasa tepat
+            const { data: activeSess } = await supabase
+              .from('academic_sessions')
+              .select('id')
+              .eq('status', 'active')
+              .maybeSingle();
+
+            let foundTeacherId = '';
+
+            if (activeSess) {
+              const { data: enrollment } = await supabase
+                .from('class_enrollments')
+                .select('teacher_id, class_id')
+                .eq('student_id', userId)
+                .eq('session_id', activeSess.id)
+                .eq('status', 'Aktif')
+                .maybeSingle();
+
+              if (enrollment?.teacher_id) {
+                foundTeacherId = enrollment.teacher_id;
+              } else if (enrollment?.class_id) {
+                const { data: cls } = await supabase
+                  .from('classes')
+                  .select('teacher_id')
+                  .eq('id', enrollment.class_id)
+                  .maybeSingle();
+                if (cls?.teacher_id) foundTeacherId = cls.teacher_id;
+              }
+            }
+
+            if (!foundTeacherId && lastEval?.teacher_id) {
+              foundTeacherId = lastEval.teacher_id;
+            }
+
+            if (foundTeacherId) {
+              setAssignedTeacherId(foundTeacherId);
+              setDynamicLiveRoom(`Bilik-Tasmik-${foundTeacherId}`);
+            }
           }
         }
       } catch (err) {
@@ -110,14 +150,15 @@ export default function TasmikLivePage() {
     fetchStudentData();
   }, []);
 
-  // 1b. PANCARKAN ISYARAT BILIK MENUNGGU SECARA BERKALA & DENGAR PANGGILAN GURU
+  // 1b. PANCARKAN ISYARAT BILIK MENUNGGU & DENGAR PANGGILAN GURU SENTIASA
   useEffect(() => {
-    if (!studentId || isLiveCall) return;
+    if (!studentId) return;
 
     let heartbeatTimer: NodeJS.Timeout;
     const waitingChannel = supabase.channel('tasmik_waiting_room');
 
     const sendWaitingSignal = () => {
+      if (isLiveCall) return; // Jangan hantar isyarat menunggu jika sedang dalam panggilan
       try {
         const timeNow = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
         waitingChannel.send({
@@ -135,31 +176,34 @@ export default function TasmikLivePage() {
       }
     };
 
+    // Sentiasa dengar call_started supaya jika pelajar sudah tertekan manual ke bilik lain, ia disegerakkan ke bilik guru
     waitingChannel.on('broadcast', { event: 'call_started' }, (payload) => {
       const data = payload?.payload;
       if (data && data.studentId === studentId) {
-        // TERIMA NAMA BILIK (ROOM) SECARA DINAMIK DARI GURU
         if (data.roomName) {
           setDynamicLiveRoom(data.roomName);
+        } else if (data.teacherId) {
+          setDynamicLiveRoom(`Bilik-Tasmik-${data.teacherId}`);
         }
+        stopCamera(); // Bebaskan kamera tempatan sebelum LiveKit mengambil alih
         setIsLiveCall(true);
         quitTrainingMode();
         setShowTranslation(false);
       }
     }).subscribe((status) => {
-      if (status === 'SUBSCRIBED') {
+      if (status === 'SUBSCRIBED' && !isLiveCall) {
         sendWaitingSignal();
         heartbeatTimer = setInterval(sendWaitingSignal, 3500);
       }
     });
 
     const recordWaitingNotification = async () => {
+      if (isLiveCall) return;
       try {
-        const { data: profile } = await supabase.from('profiles').select('assigned_teacher_id').eq('id', studentId).maybeSingle();
-        let targetGuruId = profile?.assigned_teacher_id;
+        let targetGuruId = assignedTeacherId;
         if (!targetGuruId) {
-          const { data: guru } = await supabase.from('profiles').select('id').eq('role', 'Guru').limit(1).maybeSingle();
-          targetGuruId = guru?.id;
+          const { data: guru } = await supabase.from('profiles').select('id').ilike('role', '%uru%').limit(1).maybeSingle();
+          targetGuruId = guru?.id || '';
         }
 
         if (targetGuruId) {
@@ -183,9 +227,9 @@ export default function TasmikLivePage() {
       if (heartbeatTimer) clearInterval(heartbeatTimer);
       supabase.removeChannel(waitingChannel);
     };
-  }, [studentId, studentName, matrikId, isLiveCall]);
+  }, [studentId, studentName, matrikId, assignedTeacherId, isLiveCall]);
 
-  // 2. DENGAR PANGGILAN LIVE DARI GURU SECARA MASA-NYATA (SUPABASE)
+  // 2. DENGAR PANGGILAN LIVE DARI GURU SECARA MASA-NYATA (NOTIFIKASI DB)
   useEffect(() => {
     if (!studentId) return;
 
@@ -206,12 +250,12 @@ export default function TasmikLivePage() {
         if (activeNotif) {
           const ageMs = Date.now() - new Date(activeNotif.created_at).getTime();
           if (ageMs < 10 * 60 * 1000) {
-            
-            // JIKA BILIK DINAMIK TIDAK DITERIMA MELALUI BROADCAST, JANA BERDASARKAN SENDER ID GURU
-            if (activeNotif.sender_id && dynamicLiveRoom === 'Bilik-Tasmik-Umum') {
+            // TAMPALAN FIX 2: Paksa kemas kini nama bilik mengikut sender_id guru yang memanggil!
+            if (activeNotif.sender_id) {
               setDynamicLiveRoom(`Bilik-Tasmik-${activeNotif.sender_id}`);
             }
 
+            stopCamera(); // Pastikan tiada stream kamera lain mengunci webcam
             setIsLiveCall(true);
             quitTrainingMode();
             setShowTranslation(false);
@@ -227,7 +271,7 @@ export default function TasmikLivePage() {
     callChecker = setInterval(checkIncomingCall, 2500);
 
     return () => clearInterval(callChecker);
-  }, [studentId, dynamicLiveRoom]);
+  }, [studentId]);
 
   // 3. RAKAM KEHADIRAN (HADIR ONLINE) APABILA PANGGILAN BERMULA
   useEffect(() => {
@@ -257,7 +301,7 @@ export default function TasmikLivePage() {
     }
   }, [isLiveCall, studentId]);
 
-  // 4. AUTO-SYNC: BUKA MUSHAF MENGIKUT REKOD TERAKHIR (DINAMIK)
+  // 4. AUTO-SYNC: BUKA MUSHAF MENGIKUT REKOD TERAKHIR
   useEffect(() => {
     const syncLastRecord = async () => {
       if (rekodTerakhir && surahsList.length > 0) {
@@ -266,7 +310,6 @@ export default function TasmikLivePage() {
           setSelectedSurahId(found.number);
           
           if (rekodTerakhir.halaman && rekodTerakhir.halaman !== 'Penuh') {
-            // TAMPALAN FIX: Menghalang nilai NaN jika format dari DB tidak sah
             const parsedPage = parseInt(rekodTerakhir.halaman, 10);
             setCurrentPage(!isNaN(parsedPage) ? parsedPage : 1);
           } else {
@@ -503,8 +546,15 @@ export default function TasmikLivePage() {
   const decreaseFont = () => setFontSizeBase(prev => Math.max(prev - 0.2, 1.2));
   
   const toggleLiveCall = () => { 
+    if (!isLiveCall) {
+      stopCamera();
+      if (assignedTeacherId && dynamicLiveRoom === 'Bilik-Tasmik-Umum') {
+        setDynamicLiveRoom(`Bilik-Tasmik-${assignedTeacherId}`);
+      }
+      quitTrainingMode();
+      setShowTranslation(false);
+    }
     setIsLiveCall(!isLiveCall); 
-    if (!isLiveCall) { quitTrainingMode(); setShowTranslation(false); } 
   };
 
   const isSparingMasked = trainingMode === 'sparing' && sparingStep === 'connected' && (
@@ -787,11 +837,12 @@ export default function TasmikLivePage() {
               </div>
             </div>
           ) : (
-            <div className={styles.videoCard} style={{ padding: 0, overflow: 'hidden', background: '#0f172a', position: 'relative', display: 'flex', flexDirection: 'column', height: '240px', minHeight: '400px', maxHeight: '420px', borderRadius: '16px' }}>
+            <div className={styles.videoCard} style={{ padding: 0, overflow: 'hidden', background: '#0f172a', position: 'relative', display: 'flex', flexDirection: 'column', height: '440px', minHeight: '420px', borderRadius: '16px' }}>
               
-              {/* KOMPONEN LIVEKIT DENGAN BILIK DINAMIK */}
+              {/* TAMPALAN FIX 3: key={dynamicLiveRoom} memastikan bilik disegerakkan serta-merta */}
               <div style={{ width: '100%', height: '100%', overflow: 'hidden' }}>
                 <LiveKitRoomView 
+                  key={dynamicLiveRoom}
                   roomName={dynamicLiveRoom} 
                   userName={`${studentName} (Pelajar)`} 
                   onDisconnect={() => setIsLiveCall(false)} 

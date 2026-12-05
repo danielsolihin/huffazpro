@@ -6,12 +6,13 @@ import {
   RoomAudioRenderer,
   ParticipantTile,
   useTracks,
+  useParticipants,
   useLocalParticipant,
   useRoomContext,
 } from '@livekit/components-react';
 import '@livekit/components-styles';
 import { Track } from 'livekit-client';
-import { Loader2, Mic, MicOff, Video, VideoOff, PhoneOff } from 'lucide-react';
+import { Loader2, Mic, MicOff, Video, VideoOff, PhoneOff, Users } from 'lucide-react';
 
 interface LiveKitRoomViewProps {
   roomName: string;
@@ -46,20 +47,29 @@ class LiveKitErrorBoundary extends Component<{ children: ReactNode }, { hasError
   }
 }
 
-// Kawalan Pantas Kompak (Hanya Ikon, Tiada Teks Terpotong)
+// Kawalan Pantas Kompak (Ikon Sahaja + Status Peserta)
 function CompactTasmikControls() {
   const { isMicrophoneEnabled, isCameraEnabled, localParticipant } = useLocalParticipant();
+  const participants = useParticipants();
   const room = useRoomContext();
 
   const toggleMic = async () => {
     if (localParticipant) {
-      await localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled);
+      try {
+        await localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled);
+      } catch (err) {
+        alert('Gagal mengakses mikrofon. Sila pastikan kebenaran mikrofon dibenarkan pada pelayar.');
+      }
     }
   };
 
   const toggleCam = async () => {
     if (localParticipant) {
-      await localParticipant.setCameraEnabled(!isCameraEnabled);
+      try {
+        await localParticipant.setCameraEnabled(!isCameraEnabled);
+      } catch (err) {
+        alert('Gagal mengakses kamera. Pastikan kamera tidak sedang digunakan oleh pelayar atau aplikasi lain.');
+      }
     }
   };
 
@@ -72,107 +82,160 @@ function CompactTasmikControls() {
   return (
     <div style={{
       background: '#0f172a',
-      padding: '0.65rem',
+      padding: '0.6rem 0.85rem',
       display: 'flex',
-      justifyContent: 'center',
+      justifyContent: 'space-between',
       alignItems: 'center',
-      gap: '0.85rem',
       borderTop: '1px solid #1e293b'
     }}>
-      {/* Butang Mikrofon (Ikon Sahaja) */}
-      <button
-        type="button"
-        onClick={toggleMic}
-        style={{
-          width: '38px',
-          height: '38px',
-          borderRadius: '50%',
-          border: 'none',
-          background: isMicrophoneEnabled ? '#334155' : '#ef4444',
-          color: '#ffffff',
-          cursor: 'pointer',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          transition: 'all 0.2s',
-          boxShadow: '0 2px 4px rgba(0,0,0,0.2)'
-        }}
-        title={isMicrophoneEnabled ? 'Matikan Mikrofon' : 'Hidupkan Mikrofon'}
-      >
-        {isMicrophoneEnabled ? <Mic size={18} /> : <MicOff size={18} />}
-      </button>
+      {/* Indikator Bilangan Peserta di Bilik */}
+      <div style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: '5px',
+        fontSize: '0.72rem',
+        fontWeight: 700,
+        color: participants.length > 1 ? '#10b981' : '#94a3b8',
+        background: '#1e293b',
+        padding: '0.25rem 0.6rem',
+        borderRadius: '20px'
+      }}>
+        <Users size={13} />
+        <span>{participants.length} Dalam Bilik</span>
+      </div>
 
-      {/* Butang Kamera (Ikon Sahaja) */}
-      <button
-        type="button"
-        onClick={toggleCam}
-        style={{
-          width: '38px',
-          height: '38px',
-          borderRadius: '50%',
-          border: 'none',
-          background: isCameraEnabled ? '#334155' : '#ef4444',
-          color: '#ffffff',
-          cursor: 'pointer',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          transition: 'all 0.2s',
-          boxShadow: '0 2px 4px rgba(0,0,0,0.2)'
-        }}
-        title={isCameraEnabled ? 'Matikan Kamera' : 'Hidupkan Kamera'}
-      >
-        {isCameraEnabled ? <Video size={18} /> : <VideoOff size={18} />}
-      </button>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+        {/* Butang Mikrofon */}
+        <button
+          type="button"
+          onClick={toggleMic}
+          style={{
+            width: '36px',
+            height: '36px',
+            borderRadius: '50%',
+            border: 'none',
+            background: isMicrophoneEnabled ? '#334155' : '#ef4444',
+            color: '#ffffff',
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            transition: 'all 0.2s'
+          }}
+          title={isMicrophoneEnabled ? 'Matikan Mikrofon' : 'Hidupkan Mikrofon'}
+        >
+          {isMicrophoneEnabled ? <Mic size={17} /> : <MicOff size={17} />}
+        </button>
 
-      {/* Butang Tamatkan Panggilan (Ikon Sahaja) */}
-      <button
-        type="button"
-        onClick={handleLeave}
-        style={{
-          width: '38px',
-          height: '38px',
-          borderRadius: '50%',
-          border: 'none',
-          background: '#dc2626',
-          color: '#ffffff',
-          cursor: 'pointer',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          transition: 'all 0.2s',
-          boxShadow: '0 2px 4px rgba(220,38,38,0.3)'
-        }}
-        title="Tamatkan Panggilan"
-      >
-        <PhoneOff size={17} />
-      </button>
+        {/* Butang Kamera */}
+        <button
+          type="button"
+          onClick={toggleCam}
+          style={{
+            width: '36px',
+            height: '36px',
+            borderRadius: '50%',
+            border: 'none',
+            background: isCameraEnabled ? '#334155' : '#ef4444',
+            color: '#ffffff',
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            transition: 'all 0.2s'
+          }}
+          title={isCameraEnabled ? 'Matikan Kamera' : 'Hidupkan Kamera'}
+        >
+          {isCameraEnabled ? <Video size={17} /> : <VideoOff size={17} />}
+        </button>
+
+        {/* Butang Tamatkan Panggilan */}
+        <button
+          type="button"
+          onClick={handleLeave}
+          style={{
+            width: '36px',
+            height: '36px',
+            borderRadius: '50%',
+            border: 'none',
+            background: '#dc2626',
+            color: '#ffffff',
+            cursor: 'pointer',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            transition: 'all 0.2s'
+          }}
+          title="Tamatkan Panggilan"
+        >
+          <PhoneOff size={16} />
+        </button>
+      </div>
     </div>
   );
 }
 
-// Susunan Video Guru & Pelajar
+// Susunan Video Guru & Pelajar (Menegak & Sentiasa Papar Peserta Walaupun Kamera Off)
 function TasmikConference() {
-  const tracks = useTracks(
+  // TAMPALAN FIX UTAMA: withPlaceholder: true memastikan kotak peserta muncul sebaik sahaja mereka masuk bilik!
+  const cameraTracks = useTracks(
     [
-      { source: Track.Source.Camera, withPlaceholder: false },
+      { source: Track.Source.Camera, withPlaceholder: true },
       { source: Track.Source.ScreenShare, withPlaceholder: false },
     ],
     { onlySubscribed: false }
   );
 
+  // Susun supaya peserta lain (Pelajar/Guru di sebelah sana) dipaparkan di ATAS (utama), dan video sendiri di BAWAH
+  const sortedTracks = [...cameraTracks].sort((a, b) => {
+    if (a.participant.isLocal === b.participant.isLocal) return 0;
+    return a.participant.isLocal ? 1 : -1;
+  });
+
+  const hasRemoteParticipant = sortedTracks.some(t => !t.participant.isLocal);
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%', width: '100%', minHeight: '260px', background: '#020617', position: 'relative' }}>
+    <div style={{
+      display: 'flex',
+      flexDirection: 'column',
+      height: '100%',
+      width: '100%',
+      minHeight: sortedTracks.length > 1 ? '420px' : '280px',
+      background: '#020617',
+      position: 'relative'
+    }}>
+      {/* Banner menunggu jika baru seorang peserta di dalam bilik LiveKit */}
+      {!hasRemoteParticipant && sortedTracks.length > 0 && (
+        <div style={{
+          background: 'rgba(15, 23, 42, 0.85)',
+          color: '#38bdf8',
+          fontSize: '0.72rem',
+          fontWeight: 700,
+          padding: '0.35rem 0.75rem',
+          textAlign: 'center',
+          borderBottom: '1px solid #1e293b',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: '6px'
+        }}>
+          <Loader2 className="animate-spin" size={13} />
+          <span>Menunggu sambungan video peserta kedua...</span>
+        </div>
+      )}
+
       <div style={{
         flex: 1,
         display: 'grid',
-        gridTemplateColumns: tracks.length > 1 ? '1fr 1fr' : '1fr',
+        // Susun menegak (atas-bawah) supaya muat sempurna pada kolum 340px
+        gridTemplateColumns: '1fr',
+        gridTemplateRows: sortedTracks.length > 1 ? '1.25fr 1fr' : '1fr',
         gap: '8px',
         padding: '8px',
-        minHeight: '200px',
+        minHeight: sortedTracks.length > 1 ? '360px' : '220px',
         background: '#020617'
       }}>
-        {tracks.length === 0 ? (
+        {sortedTracks.length === 0 ? (
           <div style={{
             display: 'flex',
             flexDirection: 'column',
@@ -186,19 +249,23 @@ function TasmikConference() {
             <span>Menyambungkan kamera dan audio...</span>
           </div>
         ) : (
-          tracks.map((track) => (
+          sortedTracks.map((track) => (
             <ParticipantTile
               key={`${track.participant.identity}_${track.source}`}
               trackRef={track}
-              style={{ borderRadius: '12px', overflow: 'hidden', height: '100%' }}
+              style={{
+                borderRadius: '12px',
+                overflow: 'hidden',
+                height: '100%',
+                minHeight: sortedTracks.length > 1 ? '175px' : '210px',
+                border: track.participant.isLocal ? '1px solid #334155' : '2px solid #10b981'
+              }}
             />
           ))
         )}
       </div>
 
       <RoomAudioRenderer />
-      
-      {/* Kawalan Ikon Sahaja */}
       <CompactTasmikControls />
     </div>
   );
