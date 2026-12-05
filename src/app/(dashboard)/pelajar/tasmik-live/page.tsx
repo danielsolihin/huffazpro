@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic';
 import DashboardLayout from '@/components/dashboard/DashboardLayout';
 import { supabase } from '@/lib/supabase';
 import { 
-  Mic, MicOff, Video, VideoOff, PhoneOff, Settings, BookOpen, 
+  Mic, VideoOff, BookOpen, 
   ChevronLeft, ChevronRight, Maximize2, Search, Type, Moon, Sun, 
   Languages, Volume2, PauseCircle, Lock, PhoneCall, Square, Play, 
   EyeOff, Repeat, PenTool, ArrowLeft, RotateCcw, Users, Copy, Check, 
@@ -54,7 +54,6 @@ export default function TasmikLivePage() {
   const [myRole, setMyRole] = useState<'penghafaz' | 'penyemak'>('penyemak'); 
   const [partnerAlert, setPartnerAlert] = useState<boolean>(false);
 
-  const [isMicOn, setIsMicOn] = useState(true);
   const [isVideoOn, setIsVideoOn] = useState(true);
   const [currentPage, setCurrentPage] = useState(2); 
   const [ayahs, setAyahs] = useState<any[]>([]);
@@ -103,7 +102,6 @@ export default function TasmikLivePage() {
 
             if (lastEval) setRekodTerakhir(lastEval);
 
-            // TAMPALAN FIX 1: Cari ID Guru Kelas dari Sesi Aktif agar nama bilik sentiasa tepat
             const { data: activeSess } = await supabase
               .from('academic_sessions')
               .select('id')
@@ -158,7 +156,7 @@ export default function TasmikLivePage() {
     const waitingChannel = supabase.channel('tasmik_waiting_room');
 
     const sendWaitingSignal = () => {
-      if (isLiveCall) return; // Jangan hantar isyarat menunggu jika sedang dalam panggilan
+      if (isLiveCall) return;
       try {
         const timeNow = new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
         waitingChannel.send({
@@ -176,7 +174,6 @@ export default function TasmikLivePage() {
       }
     };
 
-    // Sentiasa dengar call_started supaya jika pelajar sudah tertekan manual ke bilik lain, ia disegerakkan ke bilik guru
     waitingChannel.on('broadcast', { event: 'call_started' }, (payload) => {
       const data = payload?.payload;
       if (data && data.studentId === studentId) {
@@ -185,7 +182,7 @@ export default function TasmikLivePage() {
         } else if (data.teacherId) {
           setDynamicLiveRoom(`Bilik-Tasmik-${data.teacherId}`);
         }
-        stopCamera(); // Bebaskan kamera tempatan sebelum LiveKit mengambil alih
+        stopCamera();
         setIsLiveCall(true);
         quitTrainingMode();
         setShowTranslation(false);
@@ -250,12 +247,11 @@ export default function TasmikLivePage() {
         if (activeNotif) {
           const ageMs = Date.now() - new Date(activeNotif.created_at).getTime();
           if (ageMs < 10 * 60 * 1000) {
-            // TAMPALAN FIX 2: Paksa kemas kini nama bilik mengikut sender_id guru yang memanggil!
             if (activeNotif.sender_id) {
               setDynamicLiveRoom(`Bilik-Tasmik-${activeNotif.sender_id}`);
             }
 
-            stopCamera(); // Pastikan tiada stream kamera lain mengunci webcam
+            stopCamera();
             setIsLiveCall(true);
             quitTrainingMode();
             setShowTranslation(false);
@@ -837,19 +833,13 @@ export default function TasmikLivePage() {
               </div>
             </div>
           ) : (
-            <div className={styles.videoCard} style={{ padding: 0, overflow: 'hidden', background: '#0f172a', position: 'relative', display: 'flex', flexDirection: 'column', height: '440px', minHeight: '420px', borderRadius: '16px' }}>
-              
-              {/* TAMPALAN FIX 3: key={dynamicLiveRoom} memastikan bilik disegerakkan serta-merta */}
-              <div style={{ width: '100%', height: '100%', overflow: 'hidden' }}>
-                <LiveKitRoomView 
-                  key={dynamicLiveRoom}
-                  roomName={dynamicLiveRoom} 
-                  userName={`${studentName} (Pelajar)`} 
-                  onDisconnect={() => setIsLiveCall(false)} 
-                />
-              </div>
-
-            </div>
+            /* TIADA PEMBUNGKUS styles.videoCard GELAP — PAPAR TERUS LIVEKIT 230PX BERSIH */
+            <LiveKitRoomView 
+              key={dynamicLiveRoom}
+              roomName={dynamicLiveRoom} 
+              userName={`${studentName} (Pelajar)`} 
+              onDisconnect={() => setIsLiveCall(false)} 
+            />
           )}
 
           {/* KAD STATUS BILIK MENUNGGU & SESI */}
@@ -1032,7 +1022,7 @@ export default function TasmikLivePage() {
 
                 <div className={styles.quranFooter}>
                   <button className={`${styles.pageBtn} ${styles.btnOutline}`} onClick={() => setCurrentPage(p => Math.max(1, p - 1))} disabled={currentPage === 1 || isLiveCall}><ChevronLeft size={16} /> Muka Surat Sebelumnya</button>
-                  <span style={{fontSize: '0.85rem', fontWeight: 600, color: isDarkMode ? '#94a3b8' : '#94a3b8'}}>Hal. {currentPage} / 604</span>
+                  <span style={{fontSize: '0.85rem', fontWeight: 600, color: '#94a3b8'}}>Hal. {currentPage} / 604</span>
                   <button className={`${styles.pageBtn} ${styles.btnPrimary}`} onClick={() => setCurrentPage(p => Math.min(604, p + 1))} disabled={currentPage === 604 || isLiveCall}>Muka Surat Seterusnya <ChevronRight size={16} /></button>
                 </div>
 
