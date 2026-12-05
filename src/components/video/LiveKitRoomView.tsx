@@ -37,7 +37,7 @@ class LiveKitErrorBoundary extends Component<{ children: ReactNode }, { hasError
   render() {
     if (this.state.hasError) {
       return (
-        <div style={{ padding: '1rem', textAlign: 'center', color: '#94a3b8', background: '#0f172a', height: '230px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.8rem' }}>
+        <div style={{ padding: '1rem', textAlign: 'center', color: '#94a3b8', background: '#0f172a', height: '230px', borderRadius: '14px', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.8rem' }}>
           <span>Menyelaraskan video bilik tasmik...</span>
         </div>
       );
@@ -84,6 +84,8 @@ function CompactTasmikControls() {
       alignItems: 'center',
       borderTop: '1px solid #1e293b',
       height: '42px',
+      minHeight: '42px',
+      maxHeight: '42px',
       flexShrink: 0
     }}>
       <div style={{
@@ -121,8 +123,7 @@ function CompactTasmikControls() {
             cursor: 'pointer',
             display: 'flex',
             alignItems: 'center',
-            justifyContent: 'center',
-            transition: 'all 0.15s'
+            justifyContent: 'center'
           }}
           title={isMicrophoneEnabled ? 'Matikan Mikrofon' : 'Hidupkan Mikrofon'}
         >
@@ -142,8 +143,7 @@ function CompactTasmikControls() {
             cursor: 'pointer',
             display: 'flex',
             alignItems: 'center',
-            justifyContent: 'center',
-            transition: 'all 0.15s'
+            justifyContent: 'center'
           }}
           title={isCameraEnabled ? 'Matikan Kamera' : 'Hidupkan Kamera'}
         >
@@ -163,8 +163,7 @@ function CompactTasmikControls() {
             cursor: 'pointer',
             display: 'flex',
             alignItems: 'center',
-            justifyContent: 'center',
-            transition: 'all 0.15s'
+            justifyContent: 'center'
           }}
           title="Tamatkan Panggilan"
         >
@@ -194,14 +193,18 @@ function TasmikConference() {
       flexDirection: 'column',
       width: '100%',
       height: '230px',
+      maxHeight: '230px',
       background: '#0f172a',
-      overflow: 'hidden'
+      borderRadius: '14px',
+      overflow: 'hidden',
+      border: '1px solid #1e293b'
     }}>
-      {/* Kanvas Video Tepat 188px + Bar Kawalan 42px = 230px (Tiada Ruang Hitam) */}
       <div style={{
         position: 'relative',
         width: '100%',
         height: '188px',
+        minHeight: '188px',
+        maxHeight: '188px',
         padding: '6px 6px 4px 6px',
         background: '#0f172a',
         boxSizing: 'border-box'
@@ -231,14 +234,12 @@ function TasmikConference() {
             background: '#020617',
             border: remoteTrack ? '1.5px solid #10b981' : '1px solid #334155'
           }}>
-            {/* Video Utama */}
             <ParticipantTile
               key={`${mainTrack.participant.identity}_${mainTrack.source}`}
               trackRef={mainTrack}
               style={{ width: '100%', height: '100%' }}
             />
 
-            {/* Video Kecil (PiP) Wajah Sendiri apabila Pelajar Bersambung */}
             {remoteTrack && localTrack && (
               <div style={{
                 position: 'absolute',
@@ -248,8 +249,8 @@ function TasmikConference() {
                 height: '64px',
                 borderRadius: '8px',
                 overflow: 'hidden',
-                border: '1.5px solid rgba(255,255,255,0.85)',
-                boxShadow: '0 4px 12px rgba(0,0,0,0.45)',
+                border: '1.5px solid rgba(255,255,255,0.9)',
+                boxShadow: '0 4px 12px rgba(0,0,0,0.5)',
                 zIndex: 10,
                 background: '#0f172a'
               }}>
@@ -261,7 +262,6 @@ function TasmikConference() {
               </div>
             )}
 
-            {/* Status Menunggu Peserta Kedua */}
             {!remoteTrack && (
               <div style={{
                 position: 'absolute',
@@ -290,25 +290,6 @@ function TasmikConference() {
 
       <RoomAudioRenderer />
       <CompactTasmikControls />
-
-      <style jsx global>{`
-        .lk-participant-metadata {
-          padding: 2px 6px !important;
-          font-size: 0.65rem !important;
-          bottom: 4px !important;
-          left: 4px !important;
-        }
-        .lk-participant-name {
-          font-size: 0.65rem !important;
-          max-width: 145px;
-          overflow: hidden;
-          text-overflow: ellipsis;
-          white-space: nowrap;
-        }
-        .lk-participant-tile video {
-          object-fit: cover !important;
-        }
-      `}</style>
     </div>
   );
 }
@@ -374,7 +355,9 @@ export default function LiveKitRoomView({ roomName, userName, onDisconnect }: Li
         alignItems: 'center',
         justifyContent: 'center',
         height: '230px',
+        maxHeight: '230px',
         background: '#0f172a',
+        borderRadius: '14px',
         color: '#94a3b8'
       }}>
         <Loader2 className="animate-spin" size={22} color="#3b82f6" style={{ marginBottom: '0.4rem' }} />
@@ -389,8 +372,10 @@ export default function LiveKitRoomView({ roomName, userName, onDisconnect }: Li
         padding: '1rem',
         textAlign: 'center',
         background: '#0f172a',
+        borderRadius: '14px',
         color: '#f87171',
         height: '230px',
+        maxHeight: '230px',
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
@@ -422,17 +407,48 @@ export default function LiveKitRoomView({ roomName, userName, onDisconnect }: Li
 
   return (
     <LiveKitErrorBoundary>
-      <LiveKitRoom
-        video={true}
-        audio={true}
-        token={token}
-        serverUrl={livekitUrl}
-        data-lk-theme="default"
-        onDisconnected={handleDisconnect}
-        style={{ height: '230px', width: '100%', display: 'block', overflow: 'hidden' }}
-      >
-        <TasmikConference />
-      </LiveKitRoom>
+      <div className="tasmik-lk-wrapper">
+        <LiveKitRoom
+          video={true}
+          audio={true}
+          token={token}
+          serverUrl={livekitUrl}
+          data-lk-theme="default"
+          onDisconnected={handleDisconnect}
+        >
+          <TasmikConference />
+        </LiveKitRoom>
+      </div>
+
+      {/* PAKSA LIVEKIT CONTAINER SUPAYA TIDAK MEMANJANG MELEBIHI 230PX */}
+      <style jsx global>{`
+        .tasmik-lk-wrapper,
+        .tasmik-lk-wrapper > div,
+        .tasmik-lk-wrapper .lk-room-container {
+          height: 230px !important;
+          min-height: 230px !important;
+          max-height: 230px !important;
+          background: transparent !important;
+          overflow: hidden !important;
+          border-radius: 14px !important;
+        }
+        .tasmik-lk-wrapper .lk-participant-metadata {
+          padding: 2px 6px !important;
+          font-size: 0.65rem !important;
+          bottom: 4px !important;
+          left: 4px !important;
+        }
+        .tasmik-lk-wrapper .lk-participant-name {
+          font-size: 0.65rem !important;
+          max-width: 140px;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .tasmik-lk-wrapper .lk-participant-tile video {
+          object-fit: cover !important;
+        }
+      `}</style>
     </LiveKitErrorBoundary>
   );
 }

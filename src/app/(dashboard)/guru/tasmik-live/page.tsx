@@ -6,13 +6,12 @@ import DashboardGuruLayout from '@/components/dashboard/DashboardGuruLayout';
 import { supabase } from '@/lib/supabase';
 import { StudentProfile } from '@/lib/teacherService';
 import { 
-  BookOpen, AlertCircle, Send, Loader2, MousePointer2, Clock, 
+  BookOpen, Send, Loader2, 
   CheckCircle2, Trash2, X, Users, BellRing, Video, Lock, PhoneCall,
-  Smartphone, Award, ClipboardCheck, XCircle
+  ClipboardCheck, XCircle, ChevronDown, ChevronUp
 } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 
-// IMPORT LIVEKIT SECARA DINAMIK UNTUK MENGELAKKAN RALAT PRERENDER VERCEL
 const LiveKitRoomView = dynamic(() => import('@/components/video/LiveKitRoomView'), { ssr: false });
 
 interface SurahMeta {
@@ -47,7 +46,6 @@ const isValidUUID = (val: any): boolean => {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(val);
 };
 
-// KOMPONEN UTAMA (DIBUNGKUS DENGAN SUSPENSE UNTUK USESEARCHPARAMS)
 export default function StudioTasmikLivePage() {
   return (
     <Suspense fallback={
@@ -64,7 +62,6 @@ function StudioTasmikContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
 
-  // STATE GURU & PELAJAR (SUPABASE)
   const [teacherId, setTeacherId] = useState('');
   const [teacherName, setTeacherName] = useState('Memuatkan...');
   const [isProfileLoaded, setIsProfileLoaded] = useState(false);
@@ -72,7 +69,6 @@ function StudioTasmikContent() {
   const [selectedStudentId, setSelectedStudentId] = useState('');
   const [rekodTerakhir, setRekodTerakhir] = useState<any>(null);
 
-  // STATE TETAPAN & SESI AKTIF (Dinamik dari DB)
   const [passingMark, setPassingMark] = useState<number>(80);
   const [minMumtaz, setMinMumtaz] = useState<number>(90);
   const [minJjiddan, setMinJjiddan] = useState<number>(80);
@@ -80,29 +76,29 @@ function StudioTasmikContent() {
   const [minMaqbul, setMinMaqbul] = useState<number>(50);
   const [activeSession, setActiveSession] = useState<{id: string, name: string} | null>(null);
 
-  // STATE PELAJAR MENUNGGU DI BILIK MENUNGGU
   const [waitingStudent, setWaitingStudent] = useState<{ id: string; name: string; time: string; matrik: string } | null>(null);
   const [waitingStudentsMap, setWaitingStudentsMap] = useState<Record<string, { name: string; time: string; matrik: string }>>({});
 
-  // REFS UNTUK MENJEJAK STATUS TANPA ISU CLOSURE REACT & SIMPAN SALURAN AKTIF
   const dismissedStudentsRef = useRef<Set<string>>(new Set());
   const isCallActiveRef = useRef(false);
   const waitingChannelRef = useRef<any>(null);
 
-  // STATE STATUS PANGGILAN VIDEO LIVE
   const [isCallActive, setIsCallActive] = useState(false);
   const [callDuration, setCallDuration] = useState(0);
   const [isCallingStudent, setIsCallingStudent] = useState(false);
   const [callStatus, setCallStatus] = useState<'idle' | 'calling' | 'connected'>('idle');
 
+  // KAWALAN SKRIN HP & TABLET
+  const [mobileTab, setMobileTab] = useState<'mushaf' | 'panel'>('mushaf');
+  const [isMobileHeaderCollapsed, setIsMobileHeaderCollapsed] = useState(false);
+
   useEffect(() => {
     isCallActiveRef.current = isCallActive;
+    if (isCallActive) {
+      setIsMobileHeaderCollapsed(true); // Jimatkan ruang atas di HP apabila panggilan bermula
+    }
   }, [isCallActive]);
 
-  // STATE TAB MUDAH ALIH (< 768px)
-  const [mobileTab, setMobileTab] = useState<'mushaf' | 'panel'>('mushaf');
-
-  // STATE MUSHAF
   const [surahsList, setSurahsList] = useState<SurahMeta[]>([]);
   const [selectedSurahId, setSelectedSurahId] = useState<number>(2);
   const [selectedPage, setSelectedPage] = useState<number>(2);
@@ -110,7 +106,6 @@ function StudioTasmikContent() {
   const [ayahs, setAyahs] = useState<AyahData[]>([]);
   const [isLoadingQuran, setIsLoadingQuran] = useState(true);
 
-  // STATE PENILAIAN
   const [recordedErrors, setRecordedErrors] = useState<RecordedError[]>([]);
   const [score, setScore] = useState<number>(100);
   const [selectedGrade, setSelectedGrade] = useState('Mumtaz');
@@ -118,7 +113,6 @@ function StudioTasmikContent() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
 
-  // STATE RALAT MUSHAF
   const [activeAyahForError, setActiveAyahForError] = useState<number | null>(null);
   const [highlightedText, setHighlightedText] = useState<string>('');
 
@@ -138,16 +132,12 @@ function StudioTasmikContent() {
       gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.6);
       osc.start();
       osc.stop(ctx.currentTime + 0.6);
-    } catch {
-      // Abaikan ralat interaksi pelayar
-    }
+    } catch {}
   };
 
-  // 1. TARIK DATA AWAL DENGAN SECURITY GATE (KALIS RALAT)
   useEffect(() => {
     const fetchInitialData = async () => {
       try {
-        // Tarik Tetapan Sistem
         const { data: setData } = await supabase.from('settings').select('*').limit(1).maybeSingle();
         if (setData) {
           if (setData.passing_mark !== undefined) setPassingMark(setData.passing_mark);
@@ -157,7 +147,6 @@ function StudioTasmikContent() {
           if (setData.min_maqbul !== undefined) setMinMaqbul(setData.min_maqbul);
         }
 
-        // Semak Sesi Aktif
         const { data: sessData } = await supabase
           .from('academic_sessions')
           .select('id, name')
@@ -207,7 +196,6 @@ function StudioTasmikContent() {
 
         const assignedClassIds = new Set<string>();
 
-        // Tarik Kelas Guru
         try {
           const { data: classesData } = await supabase.from('classes').select('*');
           if (classesData) {
@@ -241,7 +229,6 @@ function StudioTasmikContent() {
           }
         }
 
-        // Jika tiada pelajar berdaftar bagi sesi aktif kelas guru ini
         if (validStudentIds.length === 0) {
           setSenaraiPelajar([]);
           setSelectedStudentId('');
@@ -249,16 +236,11 @@ function StudioTasmikContent() {
           return;
         }
 
-        // Tarik profil HANYA untuk pelajar yang sah
-        const { data: pelajarList, error: pError } = await supabase
+        const { data: pelajarList } = await supabase
           .from('profiles')
           .select('*')
           .in('id', validStudentIds)
           .order('full_name', { ascending: true });
-
-        if (pError) {
-          console.error('Ralat memuatkan profil pelajar:', pError.message || pError);
-        }
 
         const filteredPelajar = (pelajarList || []) as StudentProfile[];
 
@@ -284,25 +266,17 @@ function StudioTasmikContent() {
     fetchInitialData();
   }, [searchParams]);
 
-  // LOGIK 1: AUTO-TOLAK MARKAH BILA GURU TANDA KESALAHAN DI MUSHAF
   useEffect(() => {
     const calculatedScore = Math.max(0, 100 - (recordedErrors.length * 2));
     setScore(calculatedScore);
   }, [recordedErrors.length]);
 
-  // LOGIK 2: AUTO-TUKAR BUTANG GRED BILA 'SCORE' BERUBAH
   useEffect(() => {
-    if (score >= minMumtaz) {
-      setSelectedGrade('Mumtaz');
-    } else if (score >= minJjiddan) {
-      setSelectedGrade('Jayyid Jiddan');
-    } else if (score >= minJayyid) {
-      setSelectedGrade('Jayyid');
-    } else if (score >= minMaqbul) {
-      setSelectedGrade('Maqbul');
-    } else {
-      setSelectedGrade('Rasib');
-    }
+    if (score >= minMumtaz) setSelectedGrade('Mumtaz');
+    else if (score >= minJjiddan) setSelectedGrade('Jayyid Jiddan');
+    else if (score >= minJayyid) setSelectedGrade('Jayyid');
+    else if (score >= minMaqbul) setSelectedGrade('Maqbul');
+    else setSelectedGrade('Rasib');
   }, [score, minMumtaz, minJjiddan, minJayyid, minMaqbul]);
 
   useEffect(() => {
@@ -314,7 +288,6 @@ function StudioTasmikContent() {
     }
   }, [isProfileLoaded, searchParams, senaraiPelajar]);
 
-  // 1b. DENGAR ISYARAT BILIK MENUNGGU & SIMPAN REF SALURAN UNTUK HANTAR JEMPUTAN
   useEffect(() => {
     const waitingChannel = supabase.channel('tasmik_waiting_room');
     waitingChannelRef.current = waitingChannel;
@@ -371,7 +344,6 @@ function StudioTasmikContent() {
     };
   }, []);
 
-  // 2. KIRA TEMPOH PANGGILAN
   useEffect(() => {
     if (!isCallActive) return;
     const timer = setInterval(() => setCallDuration(prev => prev + 1), 1000);
@@ -384,7 +356,6 @@ function StudioTasmikContent() {
     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   };
 
-  // 3. TARIK REKOD TERAKHIR APABILA PELAJAR DITUKAR
   useEffect(() => {
     if (!selectedStudentId || !isValidUUID(selectedStudentId)) {
       setRekodTerakhir(null);
@@ -410,7 +381,6 @@ function StudioTasmikContent() {
     fetchLastRecord();
   }, [selectedStudentId]);
 
-  // 4. AUTO-SYNC SURAH
   useEffect(() => {
     const syncLastRecord = async () => {
       if (rekodTerakhir && surahsList.length > 0) {
@@ -419,9 +389,7 @@ function StudioTasmikContent() {
           setSelectedSurahId(found.number);
           if (rekodTerakhir.halaman && rekodTerakhir.halaman !== 'Penuh') {
             const pageNum = Number(rekodTerakhir.halaman);
-            if (!isNaN(pageNum) && pageNum > 0) {
-              setSelectedPage(pageNum);
-            }
+            if (!isNaN(pageNum) && pageNum > 0) setSelectedPage(pageNum);
           }
         }
       }
@@ -429,7 +397,6 @@ function StudioTasmikContent() {
     syncLastRecord();
   }, [rekodTerakhir, surahsList]);
 
-  // 5. SENARAI SURAH
   useEffect(() => { 
     fetch('https://api.alquran.cloud/v1/surah')
       .then(res => res.json())
@@ -445,7 +412,6 @@ function StudioTasmikContent() {
       }); 
   }, []);
 
-  // 6. AMBIL AYAT MUSHAF
   useEffect(() => {
     setIsLoadingQuran(true);
     fetch(`https://api.alquran.cloud/v1/surah/${selectedSurahId}/quran-uthmani`)
@@ -456,7 +422,6 @@ function StudioTasmikContent() {
         const pages = Array.from(new Set(fetchedAyahs.map((a: AyahData) => a.page))) as number[];
         const sortedPages = pages.sort((a, b) => a - b);
         setAvailablePages(sortedPages);
-        
         setSelectedPage(prev => sortedPages.includes(prev) ? prev : sortedPages[0]);
         setIsLoadingQuran(false);
       })
@@ -466,15 +431,12 @@ function StudioTasmikContent() {
   const handleSurahChange = async (e: any) => {
     const surahId = Number(e.target.value);
     if (!surahId) return;
-    
     setSelectedSurahId(surahId);
     setIsLoadingQuran(true);
     try {
       const res = await fetch(`https://api.alquran.cloud/v1/surah/${surahId}`);
       const data = await res.json();
-      if (data.data && data.data.ayahs) {
-        setSelectedPage(data.data.ayahs[0].page);
-      }
+      if (data.data && data.data.ayahs) setSelectedPage(data.data.ayahs[0].page);
     } catch (error) {
       console.error("Gagal menukar surah:", error);
     } finally {
@@ -482,7 +444,6 @@ function StudioTasmikContent() {
     }
   };
 
-  // 7. HIGHLIGHT TEKS
   const handleMouseUpTextSelection = () => {
     const selection = window.getSelection();
     if (!selection || selection.rangeCount === 0) return;
@@ -505,6 +466,12 @@ function StudioTasmikContent() {
     }
   };
 
+  // KHAS SKRIN SENTUH (HP/TAB): Klik pada nombor ayat untuk tanda ralat pantas tanpa perlu highlight
+  const handleQuickTapAyah = (ayahNum: number) => {
+    setActiveAyahForError(ayahNum);
+    setHighlightedText(`Ayat ${ayahNum}`);
+  };
+
   const formatAyahText = (text: string, ayahNum: number) => {
     let formattedText = text;
     if (selectedSurahId !== 1 && selectedSurahId !== 9 && ayahNum === 1) {
@@ -514,7 +481,7 @@ function StudioTasmikContent() {
     const lafazRegex = /(ٱللَّهِ|ٱللَّهُ|ٱللَّهَ|لِلَّهِ|اللَّهِ|اللَّهُ|اللَّهَ)/g;
     formattedText = formattedText.replace(lafazRegex, '<span style="color:#059669;font-weight:bold;">$1</span>');
 
-    const errorsForThisAyah = recordedErrors.filter(e => e.ayahNum === ayahNum && e.selectedText);
+    const errorsForThisAyah = recordedErrors.filter(e => e.ayahNum === ayahNum && e.selectedText && !e.selectedText.startsWith('Ayat '));
     errorsForThisAyah.forEach(err => {
       const theme = ERROR_CONFIG[err.type];
       formattedText = formattedText.replace(
@@ -546,7 +513,6 @@ function StudioTasmikContent() {
     setWaitingStudent(null);
   };
 
-  // 9. PANGGIL PELAJAR KE BILIK LIVE (ROOM DINAMIK & BROADCAST STABIL)
   const handleInviteStudent = async (targetStudentId?: string) => {
     if (waitingStudent) {
       if (waitingStudent.id) dismissedStudentsRef.current.add(waitingStudent.id);
@@ -575,10 +541,8 @@ function StudioTasmikContent() {
     try {
       const studentObj = senaraiPelajar.find(p => p.id === activeTargetId);
       const studentName = studentObj?.full_name || waitingStudent?.name || 'Pelajar';
-
       const dynamicRoomName = teacherId ? `Bilik-Tasmik-${teacherId}` : 'Bilik-Tasmik-Umum';
 
-      // TAMPALAN FIX: Gunakan saluran yang sudah dilanggan (waitingChannelRef) pada nama saluran yang sama ('tasmik_waiting_room')
       const callPayload = {
         studentId: activeTargetId,
         teacherId: teacherId,
@@ -614,9 +578,7 @@ function StudioTasmikContent() {
           is_read: false
         };
 
-        if (isValidUUID(teacherId)) {
-          notifPayload.sender_id = teacherId;
-        }
+        if (isValidUUID(teacherId)) notifPayload.sender_id = teacherId;
 
         const { data: newNotif, error: notifErr } = await supabase
           .from('notifications')
@@ -654,9 +616,9 @@ function StudioTasmikContent() {
     setIsCallActive(false);
     setCallStatus('idle');
     setCallDuration(0);
+    setIsMobileHeaderCollapsed(false);
   };
 
-  // 10. SAHKAN & HANTAR PENILAIAN LIVE
   const handleSubmitPenilaian = async () => {
     if (!selectedStudentId) {
       alert('Sila pilih pelajar terlebih dahulu.');
@@ -729,94 +691,139 @@ function StudioTasmikContent() {
 
   const isPass = score >= minMaqbul;
 
+  // Komponen Video Boleh Diguna Semula (Supaya tidak unmount bila tukar tab di HP)
+  const renderVideoBox = () => (
+    !isCallActive ? (
+      <div style={{ background: '#0f172a', borderRadius: '14px', border: '1px solid #1e293b', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '195px', padding: '1rem', textAlign: 'center', color: '#94a3b8' }}>
+        <div style={{ width: '42px', height: '42px', borderRadius: '50%', background: '#1e293b', color: '#60a5fa', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '0.5rem', border: '1px solid #334155' }}>
+          <Video size={19} />
+        </div>
+        <h4 style={{ margin: '0 0 0.2rem 0', color: '#f8fafc', fontSize: '0.86rem', fontWeight: 700 }}>
+          Kamera Belum Bersambung
+        </h4>
+        <p style={{ margin: '0 0 0.75rem 0', fontSize: '0.72rem', color: '#64748b', lineHeight: 1.35, maxWidth: '240px' }}>
+          {waitingStudentsMap[selectedStudentId] 
+            ? `${activeStudentName} kini sedia di bilik menunggu!` 
+            : 'Pilih pelajar dan klik Mulakan Panggilan.'}
+        </p>
+        <button type="button" onClick={() => handleInviteStudent()} disabled={!selectedStudentId || isCallingStudent} style={{ background: waitingStudentsMap[selectedStudentId] ? '#059669' : '#0062ff', color: '#ffffff', border: 'none', padding: '0.5rem 1.1rem', borderRadius: '8px', fontSize: '0.78rem', fontWeight: 700, cursor: (!selectedStudentId || isCallingStudent) ? 'not-allowed' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+          <PhoneCall size={14} /> 
+          {waitingStudentsMap[selectedStudentId] ? 'Sertai Pelajar di Bilik' : 'Mulakan Panggilan'}
+        </button>
+      </div>
+    ) : isProfileLoaded ? (
+      <LiveKitRoomView 
+        key={activeDynamicRoomName}
+        roomName={activeDynamicRoomName} 
+        userName={`${teacherName} (Guru Pentasmik)`} 
+        onDisconnect={handleEndCall} 
+      />
+    ) : (
+      <div style={{ background: '#0f172a', borderRadius: '14px', display: 'flex', justifyContent: 'center', alignItems: 'center', height: '230px', color: '#94a3b8' }}>
+        <Loader2 className="animate-spin" size={24} />
+      </div>
+    )
+  );
+
   return (
     <DashboardGuruLayout userName={teacherName} userRole="Ketua Pentasmik">
-      <div style={{ maxWidth: '1300px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '0.85rem', paddingBottom: '3rem' }}>
+      <div style={{ maxWidth: '1320px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '0.7rem', paddingBottom: '2rem' }}>
         
         {/* PEMBERITAHUAN KEJAYAAN */}
         {successMsg && (
-          <div style={{ background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#059669', padding: '0.85rem 1.15rem', borderRadius: '12px', display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 700, fontSize: '0.88rem' }}>
-            <CheckCircle2 size={18} /> {successMsg}
+          <div style={{ background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#059669', padding: '0.6rem 0.9rem', borderRadius: '10px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontWeight: 700, fontSize: '0.8rem' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+              <CheckCircle2 size={16} style={{ flexShrink: 0 }} /> <span>{successMsg}</span>
+            </div>
+            <button type="button" onClick={() => setSuccessMsg('')} style={{ background: 'none', border: 'none', color: '#059669', cursor: 'pointer', padding: '2px' }}>
+              <X size={15} />
+            </button>
           </div>
         )}
 
-        {/* NOTIFIKASI KHAS: PELAJAR SEDANG MENUNGGU DI BILIK MENUNGGU */}
+        {/* NOTIFIKASI PELAJAR MENUNGGU */}
         {waitingStudent && !isCallActive && (
-          <div style={{
-            background: 'linear-gradient(135deg, #064e3b 0%, #047857 100%)',
-            border: '1px solid #10b981', color: '#ffffff', padding: '0.85rem 1.25rem', borderRadius: '12px', display: 'flex',
-            alignItems: 'center', justifyContent: 'space-between', gap: '0.85rem', boxShadow: '0 4px 15px rgba(16, 185, 129, 0.3)',
-            animation: 'fadeIn 0.3s ease'
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
-              <div style={{ background: '#10b981', borderRadius: '50%', width: '40px', height: '40px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', flexShrink: 0, boxShadow: '0 0 10px rgba(16, 185, 129, 0.6)' }}>
-                <BellRing size={20} />
+          <div className="waiting-banner-responsive">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.7rem' }}>
+              <div style={{ background: '#10b981', borderRadius: '50%', width: '34px', height: '34px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', flexShrink: 0 }}>
+                <BellRing size={17} />
               </div>
               <div>
-                <div style={{ fontSize: '0.95rem', fontWeight: 800 }}>Pelajar Sedang Menunggu di Bilik Menunggu!</div>
-                <div style={{ fontSize: '0.82rem', color: '#d1fae5', marginTop: '2px' }}>
-                  <strong>{waitingStudent.name}</strong> kini berada di talian ({waitingStudent.time}) dan sedia untuk tasmik.
+                <div style={{ fontSize: '0.85rem', fontWeight: 800 }}>Pelajar Sedia di Bilik Menunggu!</div>
+                <div style={{ fontSize: '0.75rem', color: '#d1fae5' }}>
+                  <strong>{waitingStudent.name}</strong> sedang menunggu ({waitingStudent.time}).
                 </div>
               </div>
             </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
-              <button type="button" onClick={() => handleInviteStudent(waitingStudent.id)} disabled={isCallActive} style={{ background: '#ffffff', color: '#065f46', border: 'none', padding: '0.55rem 1.1rem', borderRadius: '8px', fontWeight: 800, fontSize: '0.82rem', cursor: isCallActive ? 'not-allowed' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px', boxShadow: '0 2px 6px rgba(0,0,0,0.1)' }}>
-                <PhoneCall size={15} /> Mulakan Panggilan
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', width: 'auto' }} className="waiting-banner-actions">
+              <button type="button" onClick={() => handleInviteStudent(waitingStudent.id)} disabled={isCallActive} style={{ flex: 1, background: '#ffffff', color: '#065f46', border: 'none', padding: '0.45rem 0.9rem', borderRadius: '8px', fontWeight: 800, fontSize: '0.78rem', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '5px' }}>
+                <PhoneCall size={14} /> Mulakan Panggilan
               </button>
-              <button type="button" onClick={handleDismissWaiting} style={{ background: 'rgba(255,255,255,0.2)', border: 'none', color: '#ffffff', borderRadius: '6px', padding: '0.45rem', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }} title="Tutup pemberitahuan">
-                <X size={16} />
+              <button type="button" onClick={handleDismissWaiting} style={{ background: 'rgba(255,255,255,0.2)', border: 'none', color: '#ffffff', borderRadius: '6px', padding: '0.4rem', cursor: 'pointer', display: 'flex' }}>
+                <X size={15} />
               </button>
             </div>
           </div>
         )}
 
-        {/* BAR ATAS KAWALAN RESPONSIVE */}
+        {/* BAR KAWALAN ATAS (BOLEH DILIPAT DI HP SEMASA LIVE) */}
         <div className="tasmik-top-control-card">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem', flexWrap: 'wrap' }}>
-            <span style={{ background: isCallActive ? '#ef4444' : '#475569', color: '#fff', fontSize: '0.72rem', fontWeight: 800, padding: '0.25rem 0.65rem', borderRadius: '20px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-              {isCallActive && <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#fff', animation: 'spin 1.5s infinite' }}></span>}
-              {isCallActive ? 'LIVE' : 'STANDBY'}
-            </span>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }} className="top-bar-header-row">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+              <span style={{ background: isCallActive ? '#ef4444' : '#475569', color: '#fff', fontSize: '0.68rem', fontWeight: 800, padding: '0.2rem 0.55rem', borderRadius: '20px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                {isCallActive && <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#fff' }}></span>}
+                {isCallActive ? 'LIVE' : 'STANDBY'}
+              </span>
 
-            <div>
-              <div style={{ fontSize: '1rem', fontWeight: 800, color: '#ffffff' }}>
-                Bilik Tasmik: <span style={{ color: '#60a5fa' }}>{activeStudentName}</span>
+              <div>
+                <div style={{ fontSize: '0.9rem', fontWeight: 800, color: '#ffffff' }}>
+                  <span className="hide-xs-text">Bilik Tasmik: </span>
+                  <span style={{ color: '#60a5fa' }}>{activeStudentName}</span>
+                </div>
+                <div style={{ fontSize: '0.68rem', color: '#94a3b8' }}>
+                  {activeStudent?.matrik_or_id ? `Matrik: ${activeStudent.matrik_or_id}` : 'Sesi Tasmik Online'}
+                </div>
               </div>
-              <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>
-                {activeStudent?.matrik_or_id ? `No. Matrik: ${activeStudent.matrik_or_id}` : 'Sesi Tasmik Online'}
-              </div>
+            </div>
+
+            {/* Jam & Butang Lipat untuk HP */}
+            <div className="mobile-collapse-trigger">
+              <span style={{ background: '#020617', padding: '0.25rem 0.55rem', borderRadius: '6px', border: '1px solid #1e293b', fontFamily: 'monospace', fontSize: '0.78rem', fontWeight: 700, color: isCallActive ? '#10b981' : '#64748b' }}>
+                {isCallActive ? formatTimer(callDuration) : '00:00'}
+              </span>
+              <button 
+                type="button" 
+                onClick={() => setIsMobileHeaderCollapsed(!isMobileHeaderCollapsed)}
+                style={{ background: '#1e293b', border: '1px solid #334155', color: '#cbd5e1', borderRadius: '6px', padding: '0.3rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+              >
+                {isMobileHeaderCollapsed ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
+              </button>
             </div>
           </div>
 
-          <div className="tasmik-top-action-group">
-            
-            {/* TAG SESI AKTIF */}
+          <div className={`tasmik-top-action-group ${isMobileHeaderCollapsed ? 'collapsed-on-mobile' : ''}`}>
             {activeSession && (
-              <span style={{ display: 'inline-block', fontSize: '0.75rem', background: '#334155', color: '#cbd5e1', padding: '0.35rem 0.65rem', borderRadius: '6px', fontWeight: 700, border: '1px solid #475569' }}>
+              <span className="hide-xs-badge" style={{ fontSize: '0.72rem', background: '#334155', color: '#cbd5e1', padding: '0.3rem 0.6rem', borderRadius: '6px', fontWeight: 700, border: '1px solid #475569' }}>
                 {activeSession.name}
               </span>
             )}
 
-            {/* DROPDOWN PEMILIH PELAJAR */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', background: isCallActive ? '#090d16' : '#1e293b', padding: '0.35rem 0.65rem', borderRadius: '8px', border: isCallActive ? '1px dashed #475569' : '1px solid #334155', flex: 1, minWidth: '220px' }}>
-              {isCallActive ? <Lock size={15} color="#f59e0b" /> : <Users size={15} color="#94a3b8" />}
-              <span style={{ fontSize: '0.75rem', color: isCallActive ? '#94a3b8' : '#cbd5e1', fontWeight: 600, whiteSpace: 'nowrap' }}>
-                {isCallActive ? 'Pelajar Dikunci:' : 'Tukar:'}
-              </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', background: isCallActive ? '#090d16' : '#1e293b', padding: '0.35rem 0.6rem', borderRadius: '8px', border: isCallActive ? '1px dashed #475569' : '1px solid #334155', flex: 1, minWidth: '200px' }}>
+              {isCallActive ? <Lock size={14} color="#f59e0b" /> : <Users size={14} color="#94a3b8" />}
               <select
                 value={selectedStudentId}
                 onChange={(e) => setSelectedStudentId(e.target.value)}
                 disabled={isCallActive || senaraiPelajar.length === 0}
-                style={{ width: '100%', background: isCallActive ? '#090d16' : '#0f172a', color: isCallActive ? '#94a3b8' : '#ffffff', border: 'none', fontSize: '0.82rem', fontWeight: 700, cursor: (isCallActive || senaraiPelajar.length === 0) ? 'not-allowed' : 'pointer', outline: 'none', opacity: isCallActive ? 0.8 : 1 }}
+                style={{ width: '100%', background: 'transparent', color: isCallActive ? '#94a3b8' : '#ffffff', border: 'none', fontSize: '0.8rem', fontWeight: 700, cursor: (isCallActive || senaraiPelajar.length === 0) ? 'not-allowed' : 'pointer', outline: 'none' }}
               >
                 {senaraiPelajar.length === 0 ? (
-                  <option value="">Tiada Pelajar Di-Assign Untuk Sesi Aktif</option>
+                  <option value="" style={{ color: '#000' }}>Tiada Pelajar Sesi Aktif</option>
                 ) : (
                   senaraiPelajar.map(p => {
                     const isWaiting = !!waitingStudentsMap[p.id];
                     return (
-                      <option key={p.id} value={p.id}>
+                      <option key={p.id} value={p.id} style={{ color: '#0f172a', background: '#fff' }}>
                         {isWaiting ? '🟢 [MENUNGGU] ' : ''}
                         {p.full_name} {p.matrik_or_id ? `(${p.matrik_or_id})` : ''}
                       </option>
@@ -826,149 +833,130 @@ function StudioTasmikContent() {
               </select>
             </div>
 
-            {/* BUTANG PANGGIL PELAJAR KE LIVE */}
-            <button type="button" onClick={() => handleInviteStudent()} disabled={isCallingStudent || !selectedStudentId || isCallActive} style={{ background: isCallActive ? '#059669' : '#0062ff', color: '#fff', border: 'none', padding: '0.55rem 1rem', borderRadius: '8px', fontSize: '0.8rem', fontWeight: 700, cursor: (isCallingStudent || isCallActive || !selectedStudentId) ? 'default' : 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px', minHeight: '40px', whiteSpace: 'nowrap' }}>
-              <BellRing size={15} /> 
+            <button type="button" onClick={() => handleInviteStudent()} disabled={isCallingStudent || !selectedStudentId || isCallActive} style={{ background: isCallActive ? '#059669' : '#0062ff', color: '#fff', border: 'none', padding: '0.5rem 0.9rem', borderRadius: '8px', fontSize: '0.78rem', fontWeight: 700, cursor: (isCallingStudent || isCallActive || !selectedStudentId) ? 'default' : 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '5px', whiteSpace: 'nowrap' }}>
+              <BellRing size={14} /> 
               {callStatus === 'connected' ? 'Pelajar Bersambung!' : isCallActive ? 'Panggilan Aktif' : 'Panggil Pelajar'}
             </button>
 
-            {/* JAM TEMPOH PANGGILAN */}
-            <div style={{ background: '#000000', padding: '0.45rem 0.85rem', borderRadius: '6px', fontFamily: 'monospace', fontSize: '0.9rem', fontWeight: 700, color: isCallActive ? '#10b981' : '#64748b', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '40px' }}>
+            <div className="desktop-timer-box" style={{ background: '#020617', padding: '0 0.75rem', borderRadius: '6px', border: '1px solid #1e293b', fontFamily: 'monospace', fontSize: '0.85rem', fontWeight: 700, color: isCallActive ? '#10b981' : '#64748b', alignItems: 'center', justifyContent: 'center', height: '36px' }}>
               {isCallActive ? formatTimer(callDuration) : '00:00'}
             </div>
           </div>
         </div>
 
-        {/* STATUS PELAJAR & REKOD TERAKHIR */}
-        <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '0.65rem 1rem', fontSize: '0.8rem', color: '#475569', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem' }}>
+        {/* BAR REKOD LALU RINGKAS */}
+        <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '0.45rem 0.85rem', fontSize: '0.75rem', color: '#475569', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.35rem' }}>
           <div>
             <strong>Pelajar:</strong> {activeStudentName}{' '}
             {isCallActive ? (
-              <span style={{ color: '#059669', fontWeight: 700 }}>(Sesi Live)</span>
+              <span style={{ color: '#059669', fontWeight: 700 }}>(Live)</span>
             ) : waitingStudentsMap[selectedStudentId] ? (
-              <span style={{ color: '#059669', fontWeight: 800 }}>(🟢 Sedang Menunggu di Bilik Menunggu)</span>
+              <span style={{ color: '#059669', fontWeight: 800 }}>(🟢 Menunggu)</span>
             ) : null}
           </div>
           <div>
             {rekodTerakhir ? (
-              <span>Lalu: <strong>{rekodTerakhir.surah}</strong> | Halaman: <strong>{rekodTerakhir.halaman && rekodTerakhir.halaman !== 'Penuh' ? rekodTerakhir.halaman : '-'}</strong> | Gred: <strong style={{ color: rekodTerakhir.is_pass === false ? '#dc2626' : '#059669' }}>{rekodTerakhir.gred} {rekodTerakhir.markah ? `(${rekodTerakhir.markah}%)` : ''}</strong></span>
+              <span>Lalu: <strong>{rekodTerakhir.surah}</strong> • M/S: <strong>{rekodTerakhir.halaman && rekodTerakhir.halaman !== 'Penuh' ? rekodTerakhir.halaman : '-'}</strong> • <strong style={{ color: rekodTerakhir.is_pass === false ? '#dc2626' : '#059669' }}>{rekodTerakhir.gred}</strong></span>
             ) : (
-              <span style={{ color: '#94a3b8' }}>Tiada rekod tasmik lalu.</span>
+              <span style={{ color: '#94a3b8' }}>Tiada rekod lalu.</span>
             )}
           </div>
         </div>
 
-        {/* TOGOL TAB KHAS SKRIN TELEFON (< 768px) */}
-        <div className="tasmik-mobile-tab-bar">
-          <button type="button" className={`tasmik-tab-btn ${mobileTab === 'mushaf' ? 'active' : ''}`} onClick={() => setMobileTab('mushaf')}>
-            <BookOpen size={16} /> <span>Mushaf Al-Quran</span>
-          </button>
-          <button type="button" className={`tasmik-tab-btn ${mobileTab === 'panel' ? 'active' : ''}`} onClick={() => setMobileTab('panel')}>
-            <Video size={16} /> <span>Kamera & Penilaian</span>
-            {recordedErrors.length > 0 && <span style={{ background: '#ef4444', color: '#fff', fontSize: '0.65rem', fontWeight: 800, padding: '1px 6px', borderRadius: '10px' }}>{recordedErrors.length}</span>}
-          </button>
-        </div>
-
-        {/* GRID UTAMA: KOLUM VIDEO/PENILAIAN & MUSHAF */}
+        {/* GRID UTAMA (RESPONSIF PENUH DESKTOP, TABLET & HP) */}
         <div className="tasmik-main-grid-layout">
           
-          {/* KOLUM KIRI: VIDEO CALL LIVEKIT & BORANG GRED */}
-          <div className={`tasmik-panel-col ${mobileTab === 'panel' ? 'show-mobile' : 'hide-mobile'}`}>
-            <div style={{ background: '#0f172a', borderRadius: '16px', overflow: 'hidden', minHeight: isCallActive ? '440px' : '260px', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)', transition: 'min-height 0.25s ease' }}>
-              {!isCallActive ? (
-                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '260px', padding: '2rem 1.5rem', textAlign: 'center', color: '#94a3b8' }}>
-                  <div style={{ width: '60px', height: '60px', borderRadius: '50%', background: '#1e293b', color: '#60a5fa', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '1rem', border: '1px solid #334155' }}>
-                    <Video size={28} />
-                  </div>
-                  <h4 style={{ margin: '0 0 0.35rem 0', color: '#f8fafc', fontSize: '0.95rem', fontWeight: 700 }}>
-                    Kamera Belum Bersambung
-                  </h4>
-                  <p style={{ margin: '0 0 1.25rem 0', fontSize: '0.78rem', color: '#64748b', lineHeight: 1.5, maxWidth: '240px' }}>
-                    {waitingStudentsMap[selectedStudentId] 
-                      ? `${activeStudentName} kini sedia di bilik menunggu! Klik butang di bawah untuk memulakan sesi.` 
-                      : 'Pilih pelajar di atas dan klik Panggil Pelajar untuk memulakan sesi video.'}
-                  </p>
-                  <button type="button" onClick={() => handleInviteStudent()} disabled={!selectedStudentId || isCallingStudent} style={{ background: waitingStudentsMap[selectedStudentId] ? '#059669' : '#0062ff', color: '#ffffff', border: 'none', padding: '0.65rem 1.25rem', borderRadius: '8px', fontSize: '0.82rem', fontWeight: 700, cursor: (!selectedStudentId || isCallingStudent) ? 'not-allowed' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: '6px', minHeight: '44px' }}>
-                    <PhoneCall size={16} /> 
-                    {waitingStudentsMap[selectedStudentId] ? 'Sertai Pelajar di Bilik' : 'Mulakan Panggilan'}
-                  </button>
-                </div>
-              ) : isProfileLoaded ? (
-                <LiveKitRoomView 
-                  key={activeDynamicRoomName}
-                  roomName={activeDynamicRoomName} 
-                  userName={`${teacherName} (Guru Pentasmik)`} 
-                  onDisconnect={handleEndCall} 
-                />
-              ) : (
-                <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '260px', color: '#94a3b8' }}>
-                  <Loader2 className="animate-spin" size={28} />
-                </div>
-              )}
+          {/* KOLUM KIRI (VIDEO SENTIASA KELIHATAN DI HP JIKA PANGGILAN AKTIF) */}
+          <div className="tasmik-panel-col">
+            
+            {/* KOTAK VIDEO: Kekal kelihatan di HP semasa Live walaupun tukar ke tab Mushaf! */}
+            <div className={`video-sticky-box ${(!isCallActive && mobileTab === 'mushaf') ? 'hide-mobile' : ''}`}>
+              {renderVideoBox()}
             </div>
 
-            {/* PANEL PENILAIAN */}
-            <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+            {/* BAR TAB PENUKAR KHAS SKRIN HP (< 768px) - Terletak tepat di bawah Video! */}
+            <div className="tasmik-mobile-tab-bar">
+              <button type="button" className={`tasmik-tab-btn ${mobileTab === 'mushaf' ? 'active' : ''}`} onClick={() => setMobileTab('mushaf')}>
+                <BookOpen size={15} /> <span>Mushaf Al-Quran</span>
+              </button>
+              <button type="button" className={`tasmik-tab-btn ${mobileTab === 'panel' ? 'active' : ''}`} onClick={() => setMobileTab('panel')}>
+                <ClipboardCheck size={15} /> <span> Pemarkahan</span>
+                {recordedErrors.length > 0 && <span style={{ background: '#ef4444', color: '#fff', fontSize: '0.65rem', fontWeight: 800, padding: '1px 6px', borderRadius: '10px' }}>{recordedErrors.length}</span>}
+              </button>
+            </div>
+
+            {/* PANEL BORANG PEMARKAHAN */}
+            <div className={`grading-card-box ${mobileTab === 'panel' ? 'show-mobile' : 'hide-mobile'}`}>
               
               <div>
-                <span style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0f172a', display: 'block', marginBottom: '0.4rem' }}>
-                  Kesalahan Dikesan ({recordedErrors.length})
-                </span>
-                <div style={{ maxHeight: '140px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.35rem' }}>
+                  <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#0f172a' }}>
+                    Kesalahan Dikesan ({recordedErrors.length})
+                  </span>
+                  {recordedErrors.length > 0 && (
+                    <span style={{ fontSize: '0.68rem', color: '#dc2626', fontWeight: 700 }}>
+                      -{recordedErrors.length * 2} Markah
+                    </span>
+                  )}
+                </div>
+                <div style={{ maxHeight: '105px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
                   {recordedErrors.length === 0 ? (
-                    <span style={{ fontSize: '0.75rem', color: '#94a3b8' }}>Tiada rekod ralat ditanda.</span>
+                    <div style={{ fontSize: '0.72rem', color: '#94a3b8', background: '#f8fafc', padding: '0.45rem 0.65rem', borderRadius: '8px', border: '1px dashed #e2e8f0' }}>
+                      Sorot kalimah atau sentuh nombor ayat ﴿١﴾ untuk menanda ralat.
+                    </div>
                   ) : (
                     recordedErrors.map(err => (
-                      <div key={err.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f8fafc', padding: '0.5rem 0.65rem', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
+                      <div key={err.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f8fafc', padding: '0.35rem 0.6rem', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
                         <div>
-                          <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#0062ff' }}>Ayat {err.ayahNum} ({err.type})</div>
-                          <div style={{ fontFamily: '"Amiri Quran", serif', fontSize: '1rem', direction: 'rtl' }}>{err.selectedText}</div>
+                          <div style={{ fontSize: '0.68rem', fontWeight: 700, color: '#0062ff' }}>Ayat {err.ayahNum} • {err.type}</div>
+                          <div style={{ fontFamily: '"Amiri Quran", serif', fontSize: '0.95rem', direction: 'rtl' }}>{err.selectedText}</div>
                         </div>
-                        <button type="button" onClick={() => handleRemoveError(err.id)} style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', padding: '0.35rem' }}><Trash2 size={15} /></button>
+                        <button type="button" onClick={() => handleRemoveError(err.id)} style={{ background: 'none', border: 'none', color: '#ef4444', cursor: 'pointer', padding: '0.25rem' }}><Trash2 size={14} /></button>
                       </div>
                     ))
                   )}
                 </div>
               </div>
 
-              {/* SEKSYEN PENGIRAAN MARKAH DINAMIK & KEPUTUSAN */}
-              <div style={{ borderTop: '1px dashed #e2e8f0', paddingTop: '1.25rem' }}>
-                <h3 style={{ margin: '0 0 0.75rem 0', fontSize: '0.85rem', color: '#0f172a', display: 'flex', alignItems: 'center', gap: '0.4rem' }}><ClipboardCheck size={16} color="#0062ff" /> Markah & Keputusan (Lulus Min: {minMaqbul}%)</h3>
+              <div style={{ borderTop: '1px solid #f1f5f9', paddingTop: '0.75rem' }}>
+                <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#0f172a', marginBottom: '0.45rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                  <ClipboardCheck size={15} color="#0062ff" /> Markah & Keputusan <span style={{ fontWeight: 600, color: '#64748b', fontSize: '0.7rem' }}>(Min: {minMaqbul}%)</span>
+                </div>
                 
-                <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', background: isPass ? '#f0fdf4' : '#fef2f2', padding: '0.75rem', borderRadius: '12px', border: `1px solid ${isPass ? '#86efac' : '#fecaca'}`, transition: 'all 0.3s' }}>
-                  <div style={{ flex: 1, minWidth: '70px' }}>
-                    <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#475569', marginBottom: '0.25rem' }}>Markah %</label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', background: isPass ? '#f0fdf4' : '#fef2f2', padding: '0.6rem 0.75rem', borderRadius: '10px', border: `1px solid ${isPass ? '#86efac' : '#fecaca'}` }}>
+                  <div style={{ width: '74px', flexShrink: 0 }}>
+                    <label style={{ display: 'block', fontSize: '0.68rem', fontWeight: 700, color: '#475569', marginBottom: '0.15rem' }}>Markah %</label>
                     <input 
                       type="number" 
                       min="0" max="100" 
                       value={score} 
                       onChange={(e) => setScore(Number(e.target.value))} 
-                      style={{ width: '100%', padding: '0.5rem', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '1.1rem', fontWeight: 800, color: '#0f172a', outline: 'none', background: '#ffffff', textAlign: 'center' }}
+                      style={{ width: '100%', padding: '0.35rem', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '1rem', fontWeight: 800, color: '#0f172a', outline: 'none', background: '#ffffff', textAlign: 'center' }}
                     />
                   </div>
-                  <div style={{ flex: 2 }}>
-                     <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, color: '#475569', marginBottom: '0.25rem' }}>Status Hafazan</label>
-                     <div style={{ fontSize: '0.9rem', fontWeight: 800, color: isPass ? '#16a34a' : '#dc2626', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                       {isPass ? <CheckCircle2 size={18}/> : <XCircle size={18}/>}
-                       {isPass ? 'LULUS (Mencapai Standard)' : 'GAGAL (Perlu Ulang Segera)'}
-                     </div>
+                  <div style={{ flex: 1 }}>
+                    <label style={{ display: 'block', fontSize: '0.68rem', fontWeight: 700, color: '#475569', marginBottom: '0.15rem' }}>Status Hafazan</label>
+                    <div style={{ fontSize: '0.8rem', fontWeight: 800, color: isPass ? '#16a34a' : '#dc2626', display: 'flex', alignItems: 'center', gap: '0.35rem', lineHeight: 1.25 }}>
+                      {isPass ? <CheckCircle2 size={16} style={{ flexShrink: 0 }} /> : <XCircle size={16} style={{ flexShrink: 0 }} />}
+                      <span>{isPass ? 'LULUS' : 'GAGAL (Ulang)'}</span>
+                    </div>
                   </div>
                 </div>
               </div>
 
               <div>
-                <span style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0f172a', display: 'block', marginBottom: '0.5rem' }}>Autopilih Gred</span>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '0.45rem' }}>
+                <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#0f172a', display: 'block', marginBottom: '0.4rem' }}>Gred Penilaian</span>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.4rem' }}>
                   <button 
                     type="button" 
                     onClick={() => setSelectedGrade('Mumtaz')} 
                     style={{ 
                       gridColumn: '1 / -1',
-                      padding: '0.75rem', fontSize: '0.85rem', fontWeight: 700, borderRadius: '8px', 
+                      padding: '0.55rem', fontSize: '0.8rem', fontWeight: 700, borderRadius: '8px', 
                       border: selectedGrade === 'Mumtaz' ? 'none' : '1px solid #cbd5e1', 
                       background: selectedGrade === 'Mumtaz' ? '#10b981' : '#ffffff', 
                       color: selectedGrade === 'Mumtaz' ? '#ffffff' : '#475569', 
-                      cursor: 'pointer', transition: 'all 0.15s' 
+                      cursor: 'pointer'
                     }}>Mumtaz</button>
 
                   {['Jayyid Jiddan', 'Jayyid', 'Maqbul', 'Rasib'].map(g => (
@@ -977,56 +965,61 @@ function StudioTasmikContent() {
                       type="button" 
                       onClick={() => setSelectedGrade(g)} 
                       style={{ 
-                        padding: '0.75rem', fontSize: '0.85rem', fontWeight: 700, borderRadius: '8px', 
+                        padding: '0.52rem 0.4rem', fontSize: '0.76rem', fontWeight: 700, borderRadius: '8px', 
                         border: selectedGrade === g ? 'none' : '1px solid #cbd5e1', 
                         background: selectedGrade === g ? (g === 'Rasib' ? '#ef4444' : '#10b981') : '#ffffff', 
                         color: selectedGrade === g ? '#ffffff' : '#475569', 
-                        cursor: 'pointer', transition: 'all 0.15s' 
+                        cursor: 'pointer'
                       }}>{g}</button>
                   ))}
                 </div>
               </div>
 
               <div>
-                <span style={{ fontSize: '0.82rem', fontWeight: 800, color: '#0f172a', display: 'block', marginBottom: '0.4rem' }}>Ulasan Tambahan</span>
-                <textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Taipkan ulasan anda..." style={{ width: '100%', padding: '0.65rem', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.85rem', outline: 'none', resize: 'vertical', boxSizing: 'border-box' }} />
+                <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#0f172a', display: 'block', marginBottom: '0.3rem' }}>Ulasan Tambahan</span>
+                <textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Catatan ringkas untuk pelajar..." style={{ width: '100%', padding: '0.55rem', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.85rem', outline: 'none', resize: 'vertical', boxSizing: 'border-box' }} />
               </div>
 
-              <button type="button" onClick={handleSubmitPenilaian} disabled={isSubmitting || !selectedStudentId} style={{ background: '#059669', color: '#fff', border: 'none', padding: '0.75rem', borderRadius: '10px', fontWeight: 700, fontSize: '0.88rem', cursor: (isSubmitting || !selectedStudentId) ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', minHeight: '46px' }}>
-                {isSubmitting ? <Loader2 size={18} className="spinIcon" /> : <Send size={18} />} Sahkan & Hantar Rekod
+              <button type="button" onClick={handleSubmitPenilaian} disabled={isSubmitting || !selectedStudentId} style={{ background: '#059669', color: '#fff', border: 'none', padding: '0.7rem', borderRadius: '10px', fontWeight: 700, fontSize: '0.85rem', cursor: (isSubmitting || !selectedStudentId) ? 'not-allowed' : 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', minHeight: '44px', boxShadow: '0 2px 6px rgba(5, 150, 105, 0.2)' }}>
+                {isSubmitting ? <Loader2 size={16} className="spinIcon" /> : <Send size={16} />} Sahkan & Hantar Rekod
               </button>
             </div>
           </div>
 
           {/* KOLUM KANAN: PAPARAN MUSHAF */}
           <div className={`tasmik-mushaf-col ${mobileTab === 'mushaf' ? 'show-mobile' : 'hide-mobile'}`}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem', borderBottom: '1px solid #f1f5f9', paddingBottom: '0.75rem' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                <BookOpen size={18} color="#0062ff" />
-                <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 800, color: '#0f172a' }}>Mushaf Penilaian Semasa</h3>
+            <div className="mushaf-header-bar">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                <BookOpen size={17} color="#0062ff" />
+                <h3 style={{ margin: 0, fontSize: '0.92rem', fontWeight: 800, color: '#0f172a' }}>Mushaf Penilaian</h3>
               </div>
 
-              <div style={{ display: 'flex', gap: '0.6rem', alignItems: 'center', flexWrap: 'wrap', width: '100%', justifyContent: 'flex-start' }} className="mushaf-filter-controls">
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', flex: 1, minWidth: '160px' }}>
-                  <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b', whiteSpace: 'nowrap' }}>Surah:</span>
-                  <select value={selectedSurahId} onChange={handleSurahChange} style={{ width: '100%', padding: '0.45rem 0.6rem', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.82rem', fontWeight: 700, outline: 'none', background: '#f8fafc' }}>
-                    {surahsList.map(s => <option key={s.number} value={s.number}>{s.number}. {s.englishName} ({s.name})</option>)}
+              <div className="mushaf-filter-controls">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', flex: 1, minWidth: '150px' }}>
+                  <select value={selectedSurahId} onChange={handleSurahChange} style={{ width: '100%', padding: '0.42rem 0.55rem', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.8rem', fontWeight: 700, outline: 'none', background: '#f8fafc' }}>
+                    {surahsList.map(s => <option key={s.number} value={s.number}>{s.number}. {s.englishName}</option>)}
                   </select>
                 </div>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', minWidth: '110px' }}>
-                  <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b', whiteSpace: 'nowrap' }}>M/S:</span>
-                  <select value={selectedPage} onChange={(e) => setSelectedPage(Number(e.target.value))} disabled={isLoadingQuran} style={{ width: '100%', padding: '0.45rem 0.6rem', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.82rem', fontWeight: 700, outline: 'none', background: '#f8fafc' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', width: '105px', flexShrink: 0 }}>
+                  <select value={selectedPage} onChange={(e) => setSelectedPage(Number(e.target.value))} disabled={isLoadingQuran} style={{ width: '100%', padding: '0.42rem 0.5rem', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.8rem', fontWeight: 700, outline: 'none', background: '#f8fafc' }}>
                     {availablePages.map(page => <option key={page} value={page}>M/S {page}</option>)}
                   </select>
                 </div>
               </div>
             </div>
 
-            {/* KAWASAN BACAAN MUSHAF */}
+            {/* Panduan Sentuh Pantas untuk Pengguna HP/Tablet */}
+            <div style={{ fontSize: '0.7rem', color: '#64748b', background: '#f8fafc', padding: '0.35rem 0.65rem', borderRadius: '6px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span>💡 Tip HP/Tab: Sentuh nombor ayat hijau <strong>﴿١﴾</strong> atau sorot teks untuk tanda ralat.</span>
+              {recordedErrors.length > 0 && (
+                <span style={{ color: '#dc2626', fontWeight: 800, whiteSpace: 'nowrap' }}>Markah: {score}%</span>
+              )}
+            </div>
+
             {isLoadingQuran ? (
-              <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '350px', color: '#94a3b8' }}>
-                <Loader2 size={32} className="spinIcon" />
+              <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '360px', color: '#94a3b8' }}>
+                <Loader2 size={30} className="spinIcon" />
               </div>
             ) : (
               <div onMouseUp={handleMouseUpTextSelection} onTouchEnd={handleMouseUpTextSelection} className="quran-reading-paper">
@@ -1035,12 +1028,35 @@ function StudioTasmikContent() {
                 )}
 
                 <div className="quran-text-flow">
-                  {displayAyahs.map((ayah) => (
-                    <React.Fragment key={ayah.number}>
-                      <span data-ayah={ayah.numberInSurah} dangerouslySetInnerHTML={{ __html: formatAyahText(ayah.text, ayah.numberInSurah) }} style={{ cursor: 'text' }} />
-                      <span style={{ color: '#059669', fontWeight: 'bold', margin: '0 4px', fontSize: '1.15rem' }}>﴿{ayah.numberInSurah}﴾</span>{' '}
-                    </React.Fragment>
-                  ))}
+                  {displayAyahs.map((ayah) => {
+                    const hasQuickErr = recordedErrors.some(e => e.ayahNum === ayah.numberInSurah);
+                    return (
+                      <React.Fragment key={ayah.number}>
+                        <span data-ayah={ayah.numberInSurah} dangerouslySetInnerHTML={{ __html: formatAyahText(ayah.text, ayah.numberInSurah) }} style={{ cursor: 'text' }} />
+                        <button
+                          type="button"
+                          onClick={() => handleQuickTapAyah(ayah.numberInSurah)}
+                          title={`Tanda ralat pada Ayat ${ayah.numberInSurah}`}
+                          style={{
+                            background: hasQuickErr ? '#fee2e2' : 'transparent',
+                            color: hasQuickErr ? '#dc2626' : '#059669',
+                            border: hasQuickErr ? '1px solid #fca5a5' : 'none',
+                            borderRadius: '6px',
+                            fontWeight: 'bold',
+                            margin: '0 3px',
+                            padding: '0 4px',
+                            fontSize: '1.15rem',
+                            cursor: 'pointer',
+                            fontFamily: 'inherit',
+                            display: 'inline-flex',
+                            alignItems: 'center'
+                          }}
+                        >
+                          ﴿{ayah.numberInSurah}﴾
+                        </button>{' '}
+                      </React.Fragment>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -1051,24 +1067,24 @@ function StudioTasmikContent() {
         {/* MODAL POP-UP PILIH RALAT */}
         {activeAyahForError && (
           <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(15, 23, 42, 0.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, backdropFilter: 'blur(4px)', padding: '1rem' }}>
-            <div style={{ background: '#fff', borderRadius: '16px', width: '100%', maxWidth: '420px', padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.85rem', boxShadow: '0 20px 40px rgba(0,0,0,0.2)' }}>
+            <div style={{ background: '#fff', borderRadius: '16px', width: '100%', maxWidth: '390px', padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '0.85rem', boxShadow: '0 20px 40px rgba(0,0,0,0.25)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <h4 style={{ margin: 0, fontSize: '1rem', fontWeight: 800, color: '#0f172a' }}>Tanda Ralat - Ayat {activeAyahForError}</h4>
-                <button type="button" onClick={() => setActiveAyahForError(null)} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '0.35rem' }}><X size={20} /></button>
+                <h4 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 800, color: '#0f172a' }}>Tanda Ralat - Ayat {activeAyahForError}</h4>
+                <button type="button" onClick={() => setActiveAyahForError(null)} style={{ background: '#f1f5f9', border: 'none', borderRadius: '50%', cursor: 'pointer', padding: '0.35rem', display: 'flex' }}><X size={18} /></button>
               </div>
 
-              <div style={{ background: '#f8fafc', padding: '0.85rem', borderRadius: '10px', border: '1px solid #e2e8f0', textAlign: 'center' }}>
-                <span style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>Kalimah Disorot</span>
-                <div style={{ fontFamily: '"Amiri Quran", serif', fontSize: '1.5rem', direction: 'rtl', marginTop: '0.3rem' }}>{highlightedText}</div>
+              <div style={{ background: '#f8fafc', padding: '0.75rem', borderRadius: '10px', border: '1px solid #e2e8f0', textAlign: 'center' }}>
+                <span style={{ fontSize: '0.68rem', color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>Sasaran Ralat</span>
+                <div style={{ fontFamily: '"Amiri Quran", serif', fontSize: '1.4rem', direction: 'rtl', marginTop: '0.2rem' }}>{highlightedText}</div>
               </div>
 
-              <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Pilih jenis ralat bacaan (Ditolak 2 Markah):</span>
+              <span style={{ fontSize: '0.76rem', color: '#64748b' }}>Pilih jenis ralat bacaan (Ditolak 2 Markah):</span>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
-                <button type="button" onClick={() => handleAddError('Tajwid / Dengung')} style={{ padding: '0.75rem', background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1d4ed8', borderRadius: '8px', fontWeight: 700, fontSize: '0.82rem', cursor: 'pointer', minHeight: '46px' }}>🔤 Tajwid</button>
-                <button type="button" onClick={() => handleAddError('Kelancaran Sangkut')} style={{ padding: '0.75rem', background: '#fffbeb', border: '1px solid #fde68a', color: '#b45309', borderRadius: '8px', fontWeight: 700, fontSize: '0.82rem', cursor: 'pointer', minHeight: '46px' }}>⏸️ Sangkut</button>
-                <button type="button" onClick={() => handleAddError('Salah Baris')} style={{ padding: '0.75rem', background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', borderRadius: '8px', fontWeight: 700, fontSize: '0.82rem', cursor: 'pointer', minHeight: '46px' }}>✏️ Baris</button>
-                <button type="button" onClick={() => handleAddError('Makhraj Huruf')} style={{ padding: '0.75rem', background: '#f5f3ff', border: '1px solid #ddd6fe', color: '#6d28d9', borderRadius: '8px', fontWeight: 700, fontSize: '0.82rem', cursor: 'pointer', minHeight: '46px' }}>🗣️ Makhraj</button>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem' }}>
+                <button type="button" onClick={() => handleAddError('Tajwid / Dengung')} style={{ padding: '0.75rem', background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1d4ed8', borderRadius: '10px', fontWeight: 700, fontSize: '0.82rem', cursor: 'pointer', minHeight: '46px' }}>🔤 Tajwid</button>
+                <button type="button" onClick={() => handleAddError('Kelancaran Sangkut')} style={{ padding: '0.75rem', background: '#fffbeb', border: '1px solid #fde68a', color: '#b45309', borderRadius: '10px', fontWeight: 700, fontSize: '0.82rem', cursor: 'pointer', minHeight: '46px' }}>⏸️ Sangkut</button>
+                <button type="button" onClick={() => handleAddError('Salah Baris')} style={{ padding: '0.75rem', background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', borderRadius: '10px', fontWeight: 700, fontSize: '0.82rem', cursor: 'pointer', minHeight: '46px' }}>✏️ Baris</button>
+                <button type="button" onClick={() => handleAddError('Makhraj Huruf')} style={{ padding: '0.75rem', background: '#f5f3ff', border: '1px solid #ddd6fe', color: '#6d28d9', borderRadius: '10px', fontWeight: 700, fontSize: '0.82rem', cursor: 'pointer', minHeight: '46px' }}>🗣️ Makhraj</button>
               </div>
             </div>
           </div>
@@ -1081,34 +1097,114 @@ function StudioTasmikContent() {
         @keyframes spin { 100% { transform: rotate(360deg); } }
         @keyframes fadeIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
 
-        .tasmik-top-control-card { background: #0f172a; color: #ffffff; border-radius: 14px; padding: 0.85rem 1.25rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.85rem; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); }
-        .tasmik-top-action-group { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
-        .tasmik-mobile-tab-bar { display: none; }
-        .tasmik-main-grid-layout { display: grid; grid-template-columns: 340px 1fr; gap: 1.25rem; align-items: start; }
-        .tasmik-panel-col { display: flex; flex-direction: column; gap: 1rem; }
-        .tasmik-mushaf-col { background: #ffffff; border-radius: 16px; border: 1px solid #e2e8f0; padding: 1.25rem; display: flex; flex-direction: column; gap: 1rem; }
-        .quran-reading-paper { background: #fffdfa; border: 1px solid #f1e9d2; border-radius: 12px; padding: 1.75rem 1.25rem; min-height: 380px; position: relative; }
-        .bismillah-title { font-family: 'Amiri Quran', serif; font-size: 1.6rem; text-align: center; margin-bottom: 1.25rem; color: #0f172a; }
-        .quran-text-flow { direction: rtl; text-align: justify; line-height: 2.4; font-size: clamp(1.25rem, 4.5vw, 1.55rem); font-family: 'Amiri Quran', 'Traditional Arabic', serif; color: #0f172a; }
-
-        @media (max-width: 1023px) {
-          .tasmik-main-grid-layout { grid-template-columns: 300px 1fr; gap: 1rem; }
-          .tasmik-top-action-group { width: 100%; }
+        .waiting-banner-responsive {
+          background: linear-gradient(135deg, #064e3b 0%, #047857 100%);
+          border: 1px solid #10b981;
+          color: #ffffff;
+          padding: 0.75rem 1.15rem;
+          border-radius: 12px;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 0.85rem;
+          box-shadow: 0 4px 12px rgba(16, 185, 129, 0.25);
+          animation: fadeIn 0.3s ease;
         }
 
+        .tasmik-top-control-card { background: #0f172a; color: #ffffff; border-radius: 12px; padding: 0.7rem 1.15rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.08); }
+        .top-bar-header-row { width: auto !important; }
+        .mobile-collapse-trigger { display: none; align-items: center; gap: 0.4rem; }
+        .desktop-timer-box { display: flex; }
+        .tasmik-top-action-group { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+
+        .tasmik-mobile-tab-bar { display: none; }
+        .tasmik-main-grid-layout { display: grid; grid-template-columns: 330px 1fr; gap: 1rem; align-items: start; }
+        .tasmik-panel-col { display: flex; flex-direction: column; gap: 0.85rem; }
+        .grading-card-box { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 14px; padding: 1rem; display: flex; flex-direction: column; gap: 0.85rem; box-shadow: 0 2px 6px rgba(0,0,0,0.02); }
+
+        .tasmik-mushaf-col { background: #ffffff; border-radius: 14px; border: 1px solid #e2e8f0; padding: 1.15rem; display: flex; flex-direction: column; gap: 0.75rem; box-shadow: 0 2px 6px rgba(0,0,0,0.02); }
+        .mushaf-header-bar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.65rem; border-bottom: 1px solid #f1f5f9; padding-bottom: 0.7rem; }
+        .mushaf-filter-controls { display: flex; gap: 0.5rem; align-items: center; flex: 1; justify-content: flex-end; max-width: 450px; }
+
+        .quran-reading-paper { background: #fffdfa; border: 1px solid #f1e9d2; border-radius: 12px; padding: 1.5rem 1.25rem; min-height: 460px; position: relative; }
+        .bismillah-title { font-family: 'Amiri Quran', serif; font-size: 1.55rem; text-align: center; margin-bottom: 1.15rem; color: #0f172a; }
+        .quran-text-flow { direction: rtl; text-align: justify; line-height: 2.35; font-size: clamp(1.28rem, 3.8vw, 1.52rem); font-family: 'Amiri Quran', 'Traditional Arabic', serif; color: #0f172a; }
+
+        /* ==============================================================
+           MOD TABLET (iPad / Tab: 768px - 1024px)
+           Kekalkan 2 kolum bersebelahan supaya Guru nampak Video + Mushaf
+           ============================================================== */
+        @media (min-width: 768px) and (max-width: 1024px) {
+          .tasmik-main-grid-layout { grid-template-columns: 285px 1fr; gap: 0.85rem; }
+          .top-bar-header-row { width: 100% !important; }
+          .tasmik-top-action-group { width: 100%; }
+          .quran-reading-paper { padding: 1.25rem 1rem; }
+        }
+
+        /* ==============================================================
+           MOD TELEFON PINTAR (HP: < 767px)
+           Video lekat di atas + Tab Tukar Mushaf/Markah di bawahnya
+           ============================================================== */
         @media (max-width: 767px) {
-          .tasmik-top-control-card { flex-direction: column; align-items: stretch; padding: 1rem; }
-          .tasmik-top-action-group { flex-direction: column; align-items: stretch; gap: 0.65rem; }
+          .waiting-banner-responsive { flex-direction: column; align-items: stretch; padding: 0.85rem; }
+          .waiting-banner-actions { width: 100% !important; }
+
+          .tasmik-top-control-card { flex-direction: column; align-items: stretch; padding: 0.75rem 0.9rem; gap: 0.65rem; }
+          .top-bar-header-row { width: 100% !important; }
+          .mobile-collapse-trigger { display: flex; }
+          .desktop-timer-box, .hide-xs-badge, .hide-xs-text { display: none !important; }
+
+          .tasmik-top-action-group { flex-direction: column; align-items: stretch; gap: 0.5rem; width: 100%; }
+          .tasmik-top-action-group.collapsed-on-mobile { display: none !important; }
           .tasmik-top-action-group > div, .tasmik-top-action-group > button { width: 100% !important; }
-          .tasmik-mobile-tab-bar { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; background: #ffffff; border: 1px solid #e2e8f0; padding: 0.35rem; border-radius: 10px; }
-          .tasmik-tab-btn { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0.65rem 0.5rem; font-size: 0.8rem; font-weight: 700; border-radius: 8px; border: none; cursor: pointer; background: transparent; color: #64748b; transition: all 0.2s; min-height: 42px; }
-          .tasmik-tab-btn.active { background: #0062ff; color: #ffffff; box-shadow: 0 2px 8px rgba(0, 98, 255, 0.25); }
-          .tasmik-main-grid-layout { grid-template-columns: 1fr !important; }
+
+          .tasmik-main-grid-layout { grid-template-columns: 1fr !important; gap: 0.65rem; }
+          .tasmik-panel-col { gap: 0.65rem; }
+
+          /* Kotak Video melekat (sticky) supaya wajah pelajar kekal kelihatan semasa skrol Mushaf di HP */
+          .video-sticky-box {
+            position: sticky;
+            top: 66px;
+            z-index: 30;
+            box-shadow: 0 6px 16px rgba(15, 23, 42, 0.18);
+            border-radius: 14px;
+          }
+
+          .tasmik-mobile-tab-bar {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 0.4rem;
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            padding: 0.3rem;
+            border-radius: 10px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.03);
+          }
+          .tasmik-tab-btn {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            padding: 0.55rem 0.4rem;
+            font-size: 0.8rem;
+            font-weight: 700;
+            border-radius: 8px;
+            border: none;
+            cursor: pointer;
+            background: transparent;
+            color: #64748b;
+          }
+          .tasmik-tab-btn.active { background: #0062ff; color: #ffffff; }
+
           .hide-mobile { display: none !important; }
           .show-mobile { display: flex !important; }
-          .tasmik-mushaf-col { padding: 1rem; }
-          .quran-reading-paper { padding: 1.25rem 0.85rem; }
-          .bismillah-title { font-size: 1.35rem; }
+
+          .mushaf-header-bar { flex-direction: column; align-items: stretch; }
+          .mushaf-filter-controls { max-width: 100%; width: 100%; }
+          .tasmik-mushaf-col { padding: 0.85rem; }
+          .quran-reading-paper { padding: 1.1rem 0.8rem; min-height: 360px; }
+          .bismillah-title { font-size: 1.3rem; }
+          .quran-text-flow { line-height: 2.25; font-size: 1.32rem; }
         }
       `}</style>
     </DashboardGuruLayout>

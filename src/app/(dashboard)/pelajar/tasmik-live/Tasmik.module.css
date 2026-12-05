@@ -402,3 +402,69 @@
   border-color: #334155;
   color: #f1f5f9;
 }
+/* ==========================================================================
+   OPTIMASI HP & TABLET HALAMAN TASMIK PELAJAR
+   ========================================================================== */
+@media (max-width: 1024px) {
+  .tasmikContainer {
+    grid-template-columns: 1fr !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 1rem !important;
+  }
+
+  .videoCol,
+  .quranCol {
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+}
+
+@media (max-width: 767px) {
+  .quranHeader {
+    flex-direction: column !important;
+    align-items: flex-start !important;
+    gap: 0.65rem !important;
+    padding: 0.85rem !important;
+  }
+
+  .quranActions {
+    width: 100% !important;
+    justify-content: space-between !important;
+    overflow-x: auto !important;
+  }
+
+  .quranFilterBar {
+    flex-wrap: wrap !important;
+    gap: 0.5rem !important;
+    padding: 0.75rem !important;
+  }
+
+  .filterSelect {
+    flex: 1 1 45% !important;
+    min-width: 120px !important;
+  }
+
+  .searchBtn {
+    width: 100% !important;
+    justify-content: center !important;
+  }
+
+  .quranFooter {
+    flex-wrap: wrap !important;
+    gap: 0.5rem !important;
+    justify-content: center !important;
+    padding: 0.75rem !important;
+  }
+
+  .pageBtn {
+    flex: 1 !important;
+    justify-content: center !important;
+    font-size: 0.78rem !important;
+    padding: 0.55rem 0.6rem !important;
+  }
+
+  .sparingDualVideo {
+    grid-template-columns: 1fr !important;
+  }
+}
