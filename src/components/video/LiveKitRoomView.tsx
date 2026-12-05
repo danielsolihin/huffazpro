@@ -20,7 +20,6 @@ interface LiveKitRoomViewProps {
   onDisconnect?: () => void;
 }
 
-// Pelindung ralat dalaman LiveKit
 class LiveKitErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean }> {
   constructor(props: any) {
     super(props);
@@ -38,7 +37,7 @@ class LiveKitErrorBoundary extends Component<{ children: ReactNode }, { hasError
   render() {
     if (this.state.hasError) {
       return (
-        <div style={{ padding: '2rem', textAlign: 'center', color: '#94a3b8', background: '#020617', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{ padding: '1rem', textAlign: 'center', color: '#94a3b8', background: '#020617', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.8rem' }}>
           <span>Menyelaraskan video bilik tasmik...</span>
         </div>
       );
@@ -47,7 +46,6 @@ class LiveKitErrorBoundary extends Component<{ children: ReactNode }, { hasError
   }
 }
 
-// Kawalan Pantas Kompak (Ikon Sahaja + Status Peserta)
 function CompactTasmikControls() {
   const { isMicrophoneEnabled, isCameraEnabled, localParticipant } = useLocalParticipant();
   const participants = useParticipants();
@@ -57,8 +55,8 @@ function CompactTasmikControls() {
     if (localParticipant) {
       try {
         await localParticipant.setMicrophoneEnabled(!isMicrophoneEnabled);
-      } catch (err) {
-        alert('Gagal mengakses mikrofon. Sila pastikan kebenaran mikrofon dibenarkan pada pelayar.');
+      } catch {
+        alert('Gagal mengakses mikrofon. Sila semak kebenaran pelayar.');
       }
     }
   };
@@ -67,51 +65,49 @@ function CompactTasmikControls() {
     if (localParticipant) {
       try {
         await localParticipant.setCameraEnabled(!isCameraEnabled);
-      } catch (err) {
-        alert('Gagal mengakses kamera. Pastikan kamera tidak sedang digunakan oleh pelayar atau aplikasi lain.');
+      } catch {
+        alert('Gagal mengakses kamera.');
       }
     }
   };
 
   const handleLeave = () => {
-    if (room) {
-      room.disconnect();
-    }
+    if (room) room.disconnect();
   };
 
   return (
     <div style={{
       background: '#0f172a',
-      padding: '0.6rem 0.85rem',
+      padding: '0.4rem 0.7rem',
       display: 'flex',
       justifyContent: 'space-between',
       alignItems: 'center',
-      borderTop: '1px solid #1e293b'
+      borderTop: '1px solid #1e293b',
+      height: '42px',
+      flexShrink: 0
     }}>
-      {/* Indikator Bilangan Peserta di Bilik */}
       <div style={{
         display: 'inline-flex',
         alignItems: 'center',
-        gap: '5px',
-        fontSize: '0.72rem',
+        gap: '4px',
+        fontSize: '0.68rem',
         fontWeight: 700,
         color: participants.length > 1 ? '#10b981' : '#94a3b8',
         background: '#1e293b',
-        padding: '0.25rem 0.6rem',
+        padding: '0.2rem 0.5rem',
         borderRadius: '20px'
       }}>
-        <Users size={13} />
-        <span>{participants.length} Dalam Bilik</span>
+        <Users size={12} />
+        <span>{participants.length} Aktif</span>
       </div>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
-        {/* Butang Mikrofon */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
         <button
           type="button"
           onClick={toggleMic}
           style={{
-            width: '36px',
-            height: '36px',
+            width: '30px',
+            height: '30px',
             borderRadius: '50%',
             border: 'none',
             background: isMicrophoneEnabled ? '#334155' : '#ef4444',
@@ -119,21 +115,19 @@ function CompactTasmikControls() {
             cursor: 'pointer',
             display: 'flex',
             alignItems: 'center',
-            justifyContent: 'center',
-            transition: 'all 0.2s'
+            justifyContent: 'center'
           }}
           title={isMicrophoneEnabled ? 'Matikan Mikrofon' : 'Hidupkan Mikrofon'}
         >
-          {isMicrophoneEnabled ? <Mic size={17} /> : <MicOff size={17} />}
+          {isMicrophoneEnabled ? <Mic size={14} /> : <MicOff size={14} />}
         </button>
 
-        {/* Butang Kamera */}
         <button
           type="button"
           onClick={toggleCam}
           style={{
-            width: '36px',
-            height: '36px',
+            width: '30px',
+            height: '30px',
             borderRadius: '50%',
             border: 'none',
             background: isCameraEnabled ? '#334155' : '#ef4444',
@@ -141,21 +135,19 @@ function CompactTasmikControls() {
             cursor: 'pointer',
             display: 'flex',
             alignItems: 'center',
-            justifyContent: 'center',
-            transition: 'all 0.2s'
+            justifyContent: 'center'
           }}
           title={isCameraEnabled ? 'Matikan Kamera' : 'Hidupkan Kamera'}
         >
-          {isCameraEnabled ? <Video size={17} /> : <VideoOff size={17} />}
+          {isCameraEnabled ? <Video size={14} /> : <VideoOff size={14} />}
         </button>
 
-        {/* Butang Tamatkan Panggilan */}
         <button
           type="button"
           onClick={handleLeave}
           style={{
-            width: '36px',
-            height: '36px',
+            width: '30px',
+            height: '30px',
             borderRadius: '50%',
             border: 'none',
             background: '#dc2626',
@@ -163,21 +155,19 @@ function CompactTasmikControls() {
             cursor: 'pointer',
             display: 'flex',
             alignItems: 'center',
-            justifyContent: 'center',
-            transition: 'all 0.2s'
+            justifyContent: 'center'
           }}
           title="Tamatkan Panggilan"
         >
-          <PhoneOff size={16} />
+          <PhoneOff size={14} />
         </button>
       </div>
     </div>
   );
 }
 
-// Susunan Video Guru & Pelajar (Menegak & Sentiasa Papar Peserta Walaupun Kamera Off)
+// Reka Letak Picture-in-Picture (PiP) Kompak: Jimat Ruang Menegak
 function TasmikConference() {
-  // TAMPALAN FIX UTAMA: withPlaceholder: true memastikan kotak peserta muncul sebaik sahaja mereka masuk bilik!
   const cameraTracks = useTracks(
     [
       { source: Track.Source.Camera, withPlaceholder: true },
@@ -186,87 +176,122 @@ function TasmikConference() {
     { onlySubscribed: false }
   );
 
-  // Susun supaya peserta lain (Pelajar/Guru di sebelah sana) dipaparkan di ATAS (utama), dan video sendiri di BAWAH
-  const sortedTracks = [...cameraTracks].sort((a, b) => {
-    if (a.participant.isLocal === b.participant.isLocal) return 0;
-    return a.participant.isLocal ? 1 : -1;
-  });
-
-  const hasRemoteParticipant = sortedTracks.some(t => !t.participant.isLocal);
+  const remoteTrack = cameraTracks.find(t => !t.participant.isLocal);
+  const localTrack = cameraTracks.find(t => t.participant.isLocal);
+  const mainTrack = remoteTrack || localTrack;
 
   return (
     <div style={{
       display: 'flex',
       flexDirection: 'column',
-      height: '100%',
+      height: '220px',
+      maxHeight: '220px',
       width: '100%',
-      minHeight: sortedTracks.length > 1 ? '420px' : '280px',
       background: '#020617',
-      position: 'relative'
+      position: 'relative',
+      overflow: 'hidden'
     }}>
-      {/* Banner menunggu jika baru seorang peserta di dalam bilik LiveKit */}
-      {!hasRemoteParticipant && sortedTracks.length > 0 && (
-        <div style={{
-          background: 'rgba(15, 23, 42, 0.85)',
-          color: '#38bdf8',
-          fontSize: '0.72rem',
-          fontWeight: 700,
-          padding: '0.35rem 0.75rem',
-          textAlign: 'center',
-          borderBottom: '1px solid #1e293b',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: '6px'
-        }}>
-          <Loader2 className="animate-spin" size={13} />
-          <span>Menunggu sambungan video peserta kedua...</span>
-        </div>
-      )}
-
+      {/* Ruang Video Utama (178px) */}
       <div style={{
         flex: 1,
-        display: 'grid',
-        // Susun menegak (atas-bawah) supaya muat sempurna pada kolum 340px
-        gridTemplateColumns: '1fr',
-        gridTemplateRows: sortedTracks.length > 1 ? '1.25fr 1fr' : '1fr',
-        gap: '8px',
-        padding: '8px',
-        minHeight: sortedTracks.length > 1 ? '360px' : '220px',
-        background: '#020617'
+        position: 'relative',
+        width: '100%',
+        height: '178px',
+        padding: '6px',
+        background: '#020617',
+        overflow: 'hidden'
       }}>
-        {sortedTracks.length === 0 ? (
+        {!mainTrack ? (
           <div style={{
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
             justifyContent: 'center',
+            height: '100%',
             color: '#94a3b8',
-            fontSize: '0.85rem',
-            padding: '2rem'
+            fontSize: '0.78rem'
           }}>
-            <Loader2 className="animate-spin" size={28} color="#3b82f6" style={{ marginBottom: '0.5rem' }} />
-            <span>Menyambungkan kamera dan audio...</span>
+            <Loader2 className="animate-spin" size={22} color="#3b82f6" style={{ marginBottom: '0.35rem' }} />
+            <span>Menyambungkan kamera...</span>
           </div>
         ) : (
-          sortedTracks.map((track) => (
-            <ParticipantTile
-              key={`${track.participant.identity}_${track.source}`}
-              trackRef={track}
-              style={{
-                borderRadius: '12px',
+          <>
+            {/* SKRIN UTAMA: Wajah Pelajar (atau Guru jika belum ada peserta kedua) */}
+            <div style={{ width: '100%', height: '100%', borderRadius: '10px', overflow: 'hidden', border: remoteTrack ? '1.5px solid #10b981' : '1px solid #334155' }}>
+              <ParticipantTile
+                key={`${mainTrack.participant.identity}_${mainTrack.source}`}
+                trackRef={mainTrack}
+                style={{ width: '100%', height: '100%' }}
+              />
+            </div>
+
+            {/* SKRIN KECIL (PiP): Wajah Sendiri di Penjuru Kanan Bawah apabila peserta kedua bersambung */}
+            {remoteTrack && localTrack && (
+              <div style={{
+                position: 'absolute',
+                bottom: '12px',
+                right: '12px',
+                width: '86px',
+                height: '64px',
+                borderRadius: '8px',
                 overflow: 'hidden',
-                height: '100%',
-                minHeight: sortedTracks.length > 1 ? '175px' : '210px',
-                border: track.participant.isLocal ? '1px solid #334155' : '2px solid #10b981'
-              }}
-            />
-          ))
+                border: '2px solid #ffffff',
+                boxShadow: '0 4px 12px rgba(0,0,0,0.5)',
+                zIndex: 10,
+                background: '#0f172a'
+              }}>
+                <ParticipantTile
+                  key={`${localTrack.participant.identity}_${localTrack.source}_pip`}
+                  trackRef={localTrack}
+                  style={{ width: '100%', height: '100%' }}
+                />
+              </div>
+            )}
+
+            {/* Label kecil jika menunggu pelajar */}
+            {!remoteTrack && (
+              <div style={{
+                position: 'absolute',
+                top: '12px',
+                left: '12px',
+                background: 'rgba(15, 23, 42, 0.8)',
+                color: '#38bdf8',
+                fontSize: '0.65rem',
+                fontWeight: 700,
+                padding: '2px 8px',
+                borderRadius: '12px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '4px'
+              }}>
+                <Loader2 className="animate-spin" size={10} />
+                <span>Menunggu pelajar...</span>
+              </div>
+            )}
+          </>
         )}
       </div>
 
       <RoomAudioRenderer />
       <CompactTasmikControls />
+
+      {/* Kecilkan saiz teks nama peserta LiveKit supaya tidak menutup wajah */}
+      <style jsx global>{`
+        .lk-participant-metadata {
+          padding: 2px 6px !important;
+          font-size: 0.68rem !important;
+        }
+        .lk-participant-name {
+          font-size: 0.68rem !important;
+          max-width: 150px;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .lk-participant-tile video {
+          object-fit: cover !important;
+        }
+      `}</style>
     </div>
   );
 }
@@ -278,19 +303,13 @@ export default function LiveKitRoomView({ roomName, userName, onDisconnect }: Li
 
   useEffect(() => {
     let isCancelled = false;
-
     if (!roomName || !userName) return;
 
     const fetchTokenSafely = async () => {
       setIsLoadingToken(true);
       setErrorMsg('');
 
-      const endpoints = [
-        '/api/get-participant-token',
-        '/api/livekit',
-        '/api/token'
-      ];
-
+      const endpoints = ['/api/get-participant-token', '/api/livekit', '/api/token'];
       let validToken = '';
 
       for (const ep of endpoints) {
@@ -316,23 +335,18 @@ export default function LiveKitRoomView({ roomName, userName, onDisconnect }: Li
       if (validToken) {
         setToken(validToken);
       } else {
-        setErrorMsg('Gagal memulakan bilik panggilan video. Sila semak sambungan API LiveKit.');
+        setErrorMsg('Gagal memulakan bilik video.');
       }
       setIsLoadingToken(false);
     };
 
     fetchTokenSafely();
-
-    return () => {
-      isCancelled = true;
-    };
+    return () => { isCancelled = true; };
   }, [roomName, userName]);
 
   const handleDisconnect = () => {
     setToken('');
-    if (onDisconnect) {
-      onDisconnect();
-    }
+    if (onDisconnect) onDisconnect();
   };
 
   if (isLoadingToken) {
@@ -342,14 +356,13 @@ export default function LiveKitRoomView({ roomName, userName, onDisconnect }: Li
         flexDirection: 'column',
         alignItems: 'center',
         justifyContent: 'center',
-        height: '100%',
-        minHeight: '260px',
+        height: '220px',
         background: '#0f172a',
         color: '#94a3b8',
-        borderRadius: '16px'
+        borderRadius: '14px'
       }}>
-        <Loader2 className="animate-spin" size={30} color="#0062ff" style={{ marginBottom: '0.75rem' }} />
-        <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Menyediakan bilik video...</span>
+        <Loader2 className="animate-spin" size={24} color="#0062ff" style={{ marginBottom: '0.5rem' }} />
+        <span style={{ fontSize: '0.78rem', fontWeight: 600 }}>Menyediakan bilik video...</span>
       </div>
     );
   }
@@ -357,31 +370,31 @@ export default function LiveKitRoomView({ roomName, userName, onDisconnect }: Li
   if (errorMsg || !token) {
     return (
       <div style={{
-        padding: '2rem',
+        padding: '1.25rem',
         textAlign: 'center',
         background: '#0f172a',
         color: '#f87171',
-        borderRadius: '16px',
-        minHeight: '240px',
+        borderRadius: '14px',
+        height: '220px',
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
         justifyContent: 'center'
       }}>
-        <p style={{ margin: 0, fontWeight: 700, fontSize: '0.9rem' }}>{errorMsg || 'Token bilik tidak sah.'}</p>
+        <p style={{ margin: 0, fontWeight: 700, fontSize: '0.82rem' }}>{errorMsg || 'Token bilik tidak sah.'}</p>
         <button
           type="button"
           onClick={() => window.location.reload()}
           style={{
-            marginTop: '1rem',
-            padding: '0.45rem 1rem',
-            borderRadius: '8px',
+            marginTop: '0.75rem',
+            padding: '0.4rem 0.85rem',
+            borderRadius: '6px',
             border: 'none',
             background: '#0062ff',
             color: '#fff',
             cursor: 'pointer',
             fontWeight: 700,
-            fontSize: '0.8rem'
+            fontSize: '0.75rem'
           }}
         >
           Muat Semula
@@ -401,7 +414,7 @@ export default function LiveKitRoomView({ roomName, userName, onDisconnect }: Li
         serverUrl={livekitUrl}
         data-lk-theme="default"
         onDisconnected={handleDisconnect}
-        style={{ height: '100%', width: '100%', borderRadius: '16px', overflow: 'hidden' }}
+        style={{ height: '220px', width: '100%', borderRadius: '14px', overflow: 'hidden' }}
       >
         <TasmikConference />
       </LiveKitRoom>
